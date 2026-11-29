@@ -47,8 +47,6 @@ SPDX-License-Identifier: AGPL-3.0-only
       [x-cloak] { display: none !important; }
     </style>
     {% block extrahead %}{% endblock extrahead %}
-    <script src="https://cdn.jsdelivr.net/npm/@alpinejs/persist@3/dist/cdn.min.js" defer type="text/javascript"></script>
-    <script src="https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js" defer type="text/javascript"></script>
     <title>{{ config['APPLICATION_TITLE'] }}</title>
   </head>
   <body>
@@ -257,6 +255,9 @@ SPDX-License-Identifier: AGPL-3.0-only
       fetch("/set_timezone", {method: 'POST', body: timezone});
     </script>
     {% endif %}
+    {# Include AlpineJS down here so it is executed after any module scripts in the body that may register alpine:init event listeners. -#}
+    <script src="https://cdn.jsdelivr.net/npm/@alpinejs/persist@3/dist/cdn.min.js" defer type="text/javascript"></script>
+    <script src="https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js" defer type="text/javascript"></script>
   </body>
 </html>
 

@@ -1,3 +1,9 @@
+{#
+SPDX-FileCopyrightText: 2025 Mark Liffiton <liffiton@gmail.com>
+
+SPDX-License-Identifier: AGPL-3.0-only
+#}
+
 {% extends "base.html" %}
 
 {% block extrahead %}
@@ -6,15 +12,10 @@
     import markdownIt from 'https://cdn.jsdelivr.net/npm/markdown-it@14/+esm';
     const md = markdownIt();
 
-    function wordCount(text) {
-      return text.split(/\s+/).filter(word => word.length > 0).length;
-    }
-
     document.addEventListener('alpine:init', () => {
       const orig_tutor = {{ item.to_json() | safe }};  // store so we can reset the entire form
       Alpine.data('tutor_editor', () => ({
         tutor: null,
-        docCounter: 0,  // unique keys for template for loop
         loading: null,
 
         // Modal state for editing lists of items
@@ -29,10 +30,6 @@
         },
         reset_form() {
           this.tutor = structuredClone(orig_tutor);
-          // assign unique keys for template for loop
-          for (let doc of this.tutor.documents) {
-            doc.id = this.docCounter++;
-          }
         },
 
         render(markdown) {
@@ -47,19 +44,6 @@
         },
         get hasOpening() {
           return !!this.tutor.opening_message;
-        },
-        get ctx_size_draft() {
-          return this.tutor.documents.reduce((acc, doc) => doc.use_in.includes("setup") ? acc + wordCount(doc.text) : acc, 0);
-        },
-        get ctx_size_chat() {
-          return this.tutor.documents.reduce((acc, doc) => doc.use_in.includes("chat") ? acc + wordCount(doc.text) : acc, 0);
-        },
-
-        addDocument() {
-          this.tutor.documents.push({id: this.docCounter++, filename: '', text: '', use_in: ['setup'] });
-        },
-        removeDocument(index) {
-          this.tutor.documents.splice(index, 1);
         },
 
         async _fetchGenerated(url, loadingKey, parseAs = 'json') {
@@ -150,187 +134,6 @@
         },
       }));
 
-      Alpine.data('docUploader', (document) => ({
-        document: document,
-        processing: false,
-        progress: 0,
-        statusText: '',
-        error: '',
-        origWordCount: 0,
-
-        // state for the editing modal
-        editingFilename: null,
-
-        get wordCount() {
-          return wordCount(this.document.text);
-        },
-
-        async handleFileSelect(event) {
-          const file = event.target.files[0];
-          if (!file) {
-            this.clearFile();
-            return;
-          }
-
-          // Find the matching handler using destructuring assignment
-          const fileName = file.name.toLowerCase();
-          const entry = Object.entries(this.fileHandlers)
-            .find(([ext, _handler]) => fileName.endsWith(ext));
-
-          if (!entry) {
-            this.clearFile();
-            this.error = 'Unsupported file type. Please upload a PDF or DOCX file.';
-            return;
-          }
-
-          const [_, handler] = entry;
-
-          try {
-            await this.extractText(file, handler);
-          } catch (error) {
-            this.error = `Failed to extract text from ${handler.displayName} file: ${error.message}`;
-            console.error('Text extraction error:', error);
-          }
-        },
-
-        // File type handlers using strategy pattern
-        fileHandlers: {
-          '.pdf': {
-            displayName: 'PDF',
-            extract: async (file, progressCallback) => {
-              // Dynamically import PDF.js
-              progressCallback(5, 'Loading PDF library...');
-              const pdfjsLib = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@5.4/+esm');
-              pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.4/build/pdf.worker.min.mjs';
-
-              const arrayBuffer = await file.arrayBuffer();
-              progressCallback(15, 'Parsing PDF structure...');
-
-              const pdf = await pdfjsLib.getDocument(arrayBuffer).promise;
-              const numPages = pdf.numPages;
-
-              let fullText = '';
-
-              for (let i = 1; i <= numPages; i++) {
-                progressCallback(15 + (i / numPages) * 75, 
-                  `Extracting text from page ${i} of ${numPages}...`);
-
-                const page = await pdf.getPage(i);
-                const textContent = await page.getTextContent({
-                  normalizeWhitespace: true
-                });
-
-                // Simple approach: add line breaks based on hasEOL flag
-                let pageText = '';
-                for (const item of textContent.items) {
-                  pageText += item.str;
-                  if (item.hasEOL) {
-                    pageText += '\n';
-                  } else {
-                    // Add space if the next item doesn't start immediately
-                    pageText += ' ';
-                  }
-                }
-
-                fullText += pageText + '\n\n';
-              }
-
-              return fullText;
-            }
-          },
-          '.docx': {
-            displayName: 'DOCX',
-            extract: async (file, progressCallback) => {
-              // Dynamically import mammoth.js
-              progressCallback(5, 'Loading DOCX library...');
-              const mammoth = await import('https://cdn.jsdelivr.net/npm/mammoth@1/+esm');
-
-              progressCallback(30, 'Parsing DOCX structure...');
-
-              const arrayBuffer = await file.arrayBuffer();
-              const result = await mammoth.extractRawText({ arrayBuffer: arrayBuffer });
-
-              return result.value;
-            }
-          }
-        },
-
-        // Helper to process document text (count words, truncate, store)
-        processDocumentText(rawText) {
-          // Clean up the text
-          let text = rawText.trim();
-
-          // Count words
-          this.origWordCount = wordCount(text);
-
-          // Truncate if too long (50k words limit)
-          if (this.origWordCount > 50000) {
-            const matches = text.match(/((?:\S+\s+){1,50000})/);
-            text = matches[0];
-          }
-
-          return text;
-        },
-
-        // Main extraction method using provided file type handler
-        async extractText(file, handler) {
-          this.progress = 0;
-          this.statusText = `Loading ${handler.displayName}...`;
-          this.processing = true;
-          this.error = '';
-
-          const progressCallback = (progress, status) => {
-            this.progress = progress;
-            this.statusText = status;
-          };
-
-          let fullText = await handler.extract(file, progressCallback);
-
-          progressCallback(100, 'Text extraction complete!');
-          this.processing = false;
-
-          const fileName = file.name.toLowerCase();
-          this.openDocumentModal(fileName, fullText);
-        },
-
-        clearFile() {
-          this.document.filename = '';
-          this.document.text = '';
-          this.clearState();
-
-          // Clear the file input
-          const fileInput = this.$el.querySelector('input[type="file"]');
-          if (fileInput) fileInput.value = '';
-        },
-
-        clearState() {
-          this.processing = false;
-          this.error = '';
-          this.statusText = '';
-          this.progress = 0;
-        },
-
-        openDocumentModal(fileName, textToEdit) {
-          this.editingFilename = fileName;
-
-          // Process the extracted text (count words, truncate)
-          const processedText = this.processDocumentText(textToEdit);
-
-          this.$refs.document_text_editor.textContent = processedText;
-          this.$refs.document_text_modal.showModal();
-        },
-
-        saveDocument() {
-          this.$refs.document_text_modal.close();
-          this.clearState();
-          // Process the potentially-edited text (count words, truncate)
-          const editedText = this.$refs.document_text_editor.textContent;
-          const processedText = this.processDocumentText(editedText);
-          // Save it into the tutor state
-          this.document.text = processedText;
-          this.document.filename = this.editingFilename;
-        },
-      }));
     });
   </script>
 {% endblock extrahead %}
@@ -395,123 +198,8 @@
         </div>
       </div>
 
-      <div class="field is-horizontal">
-        <div class="field-label is-normal">
-          <label class="label">Context documents (optional)</label>
-          <p class="help-text">You may upload PDF or DOCX files or paste text with additional context (e.g., lecture notes, a book chapter, or an assignment) for generating objectives and questions here and optionally to be context for the generated tutor during chats.<br>Text will be extracted in your browser.<br>Max extracted text: 50,000 words.</p>
-        </div>
-
-        <div class="field-body is-flex-direction-column">
-        <template x-for="(doc, index) in tutor.documents" :key="doc.id">
-          <div x-data="docUploader(doc)" class="box p-3 is-flex is-align-items-center mb-4" style="gap: 0.8em; max-width: 50em;" x-cloak>
-            <input type="hidden" name="document_filename[]" x-model="document.filename">
-            <input type="hidden" name="document_text[]" x-model="document.text">
-            <input type="hidden" name="document_use_in[]" :value="document.use_in.join(',')">
-
-            <!-- Show existing document if there is one -->
-            <div x-show="document.filename">
-              <strong x-text="document.filename" style="overflow-wrap: anywhere;"></strong> <em class="ml-1" x-text="`${wordCount} words`"></em>
-            </div>
-
-            <!-- Show file upload when no document -->
-            <div class="file has-name" x-show="!document.filename && !processing">
-              <label class="file-label">
-                <input class="file-input" type="file" accept=".pdf,.docx" x-bind:disabled="loading || processing" @change="handleFileSelect($event)">
-                <span class="file-cta">
-                  Choose a PDF or DOCX…
-                </span>
-                <span class="file-name" x-text="document.filename || 'No file chosen'">
-                  No file chosen
-                </span>
-              </label>
-              <span class="mx-4 my-2"><em>- or -</em></span>
-              <button type="button" class="button" @click="openDocumentModal('Pasted text', '');">Paste text</button>
-            </div>
-
-            <!-- Progress bar -->
-            <div x-show="processing">
-              <progress class="progress is-primary mb-2" x-bind:value="progress" max="100">
-                <span x-text="progress + '%'"></span>
-              </progress>
-              <p class="help-text" x-text="statusText"></p>
-            </div>
-
-            <!-- Error display -->
-            <div x-show="error">
-              <div class="notification is-danger is-light" @click="clearState()">
-                <button class="delete" type="button"></button>
-                <span x-text="error"></span>
-              </div>
-            </div>
-
-            <div style="margin-left: auto;"></div>{# to push following divs to right edge #}
-
-            <div x-show="document.filename">
-              <label class="checkbox">
-                <input type="checkbox" x-model="document.use_in" value="chat">
-                Include in chat context
-              </label>
-            </div>
-
-            <button x-show="document.filename" class="button is-info is-outlined is-small" type="button" @click="openDocumentModal(document.filename, document.text)">
-              View/edit text
-            </button>
-
-            <button
-                class="button is-danger is-outlined is-small"
-                type="button"
-                title="Remove document"
-                @click="removeDocument(index)"
-                x-bind:disabled="loading"
-                >
-                <svg class="icon" aria-hidden="true"><use href="#svg_trash" /></svg>
-            </button>
-
-        <dialog x-ref="document_text_modal" style="width: 60%; max-width: 80em; min-width: min(50em, 100vw);">
-          <div class="content box">
-            <h3 x-text="editingFilename"></h3>
-            <p x-show="origWordCount > 50000" class="has-text-danger ml-1">
-              (<span x-text="origWordCount"></span> extracted words exceeded 50000 word limit &mdash; text was truncated)
-            </p>
-            <pre
-              style="white-space: pre-wrap; height: 60vh; overflow-y: auto;"
-              contenteditable="true"
-              x-ref="document_text_editor"
-            ></pre>
-            <div class="field is-grouped">
-              <div class="control">
-                <button class="button is-link" type="button" @click="saveDocument()">Save</button>
-              </div>
-              <div class="control">
-                <button class="button" type="button" @click="$event.target.closest('dialog').close()">Cancel</button>
-              </div>
-            </div>
-          </div>
-        </dialog>
-
-          </div>
-        </template>
-
-        <div class="content mb-3" x-show="tutor.documents.length && (ctx_size_draft || ctx_size_chat)">
-          <p>Context sizes <span class="help-text">(for drafting, keep below 50,000 words; for chat context, keep below 10,000 words to avoid chat latency and cost increases)</span>:</p>
-          <ul class="mt-1">
-            <li>
-              Drafting objectives &amp; questions:
-              <span x-text="ctx_size_draft"></span> words
-              <span x-show="ctx_size_draft > 50000" class="has-text-warning-dark">⚠️ Warning: this is a lot, and it is unlikely all of this can be synthesized into a single tutor.</span>
-            </li>
-            <li>
-              In chats:
-              <span x-text="ctx_size_chat"></span> words
-              <span x-show="ctx_size_chat > 10000" class="has-text-warning-dark">⚠️ Warning: this is a lot, and it will increase chat latency and cost substantially.</span>
-            </li>
-          </ul>
-        </div>
-        <div>
-          <button type="button" class="button is-link is-outlined" @click="addDocument()">+ Add Document</button>
-        </div>
-        </div>
-      </div>
+      {% from "document_uploader.html" import doc_uploader %}
+      {{ doc_uploader(div_class_string='field is-horizontal', div_label_class_string='field-label is-normal', documents_var='tutor.documents', is_tutor_config=True) }}
 
       <hr>
 
