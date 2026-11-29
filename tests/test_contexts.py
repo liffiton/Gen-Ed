@@ -39,6 +39,7 @@ def test_create_context_saves_to_db(app: Flask, instructor: AppClient) -> None:
         'details': 'XYZ',
         'guidance': 'ABC',
         'avoid': '123',
+        'documents': [],
     }
 
 
@@ -56,7 +57,9 @@ def test_update_context_saves_changes_to_db(app: Flask, instructor: AppClient) -
         'details': 'XYZ',
         'guidance': 'ABC',
         'avoid': '123',
-    })
+        'document_filename[]': 'notes.docx',
+        'document_text[]': 'Updated notes',
+    }, content_type='multipart/form-data')
     assert response.status_code == 302  # Redirect after successful update
 
     with app.app_context():
@@ -70,7 +73,23 @@ def test_update_context_saves_changes_to_db(app: Flask, instructor: AppClient) -
             'details': 'XYZ',
             'guidance': 'ABC',
             'avoid': '123',
+            'documents': [{'filename': 'notes.docx', 'text': 'Updated notes'}],
         }
+
+
+def test_update_context_can_remove_all_documents(app: Flask, instructor: AppClient) -> None:
+    instructor.post('/instructor/config/table/context/create', data={
+        'name': 'Context with document',
+        'document_filename[]': 'notes.pdf',
+        'document_text[]': 'Notes',
+    }, content_type='multipart/form-data')
+    context = _get_context_by_name(app, 'Context with document')
+
+    response = instructor.post(f'/instructor/config/table/context/update/{context["id"]}', data={
+        'name': 'Context with document',
+    }, content_type='multipart/form-data')
+    assert response.status_code == 302
+    assert json.loads(_get_context_by_name(app, 'Context with document')['config'])['documents'] == []
 
 
 def test_delete_context_removes_from_db(app: Flask, instructor: AppClient) -> None:
@@ -201,6 +220,8 @@ def test_context_edit_view_populates_hidden_instructions(app: Flask, instructor:
         'details': 'Visible details',
         'guidance': 'Hidden guidance',
         'avoid': 'avoid-one\navoid-two',
+        'document_filename[]': "Instructor's notes.pdf",
+        'document_text[]': 'First line\n<example>',
     })
     context = _get_context_by_name(app, 'Edit Hidden')
 
@@ -210,3 +231,6 @@ def test_context_edit_view_populates_hidden_instructions(app: Flask, instructor:
     assert 'Hidden guidance' in response.text
     assert 'avoid-one' in response.text
     assert 'avoid-two' in response.text
+    assert r"Instructor\u0027s notes.pdf" in response.text
+    assert r"First line\n\u003cexample\u003e" in response.text
+    assert 'x-effect="setDocuments(contextDocuments)"' in response.text

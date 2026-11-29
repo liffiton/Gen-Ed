@@ -9,7 +9,7 @@ import pytest
 from flask import Flask
 from werkzeug.datastructures import ImmutableMultiDict
 
-from components.learning_contexts.model import ContextConfig
+from components.learning_contexts.model import ContextConfig, ContextDocument
 
 
 def _make_row(name: str, config: str) -> sqlite3.Row:
@@ -40,12 +40,22 @@ def test_from_request_form_reads_all_fields() -> None:
         ('details', 'Some **details**'),
         ('guidance', 'Use Socratic questioning.'),
         ('avoid', 'eval()\nzfill()'),
+        ('document_filename[]', ' lecture.pdf '),
+        ('document_text[]', ' Some notes\nMore notes '),
+        ('document_filename[]', 'empty.docx'),
+        ('document_text[]', '  '),
+        ('document_filename[]', 'Pasted text'),
+        ('document_text[]', 'Extra reading'),
     ])
     item = ContextConfig.from_request_form(form)
     assert item.name == 'Test Context'
     assert item.details == 'Some **details**'
     assert item.guidance == 'Use Socratic questioning.'
     assert item.avoid == 'eval()\nzfill()'
+    assert item.documents == [
+        ContextDocument(filename='lecture.pdf', text='Some notes\nMore notes'),
+        ContextDocument(filename='Pasted text', text='Extra reading'),
+    ]
 
 
 def test_from_request_form_defaults_missing_optional_fields() -> None:
@@ -71,6 +81,7 @@ def test_to_json_includes_config_and_excludes_row_id() -> None:
         'details': 'Details',
         'guidance': 'Guidance',
         'avoid': 'eval()',
+        'documents': [],
     }
 
 
@@ -81,6 +92,7 @@ def test_to_json_writes_all_content_keys_even_when_empty() -> None:
         'details': '',
         'guidance': '',
         'avoid': '',
+        'documents': [],
     }
 
 
@@ -105,6 +117,7 @@ def test_from_row_fills_missing_content_keys(config: str) -> None:
     assert item.details == ''
     assert item.guidance == ''
     assert item.avoid == ('eval()' if 'avoid' in config else '')
+    assert item.documents == []
 
 
 @pytest.mark.parametrize(('avoid', 'expected'), [
@@ -162,12 +175,27 @@ def test_prompt_str_omits_empty_fields() -> None:
     assert 'Terms and concepts to avoid' not in prompt
 
 
+def test_prompt_str_includes_documents_without_other_content() -> None:
+    item = ContextConfig(
+        name='Python',
+        documents=[
+            ContextDocument(filename='lecture.pdf', text='Some notes\nMore notes'),
+            ContextDocument(filename='Pasted "code"', text='Example: a < b'),
+        ],
+    )
+    prompt = item.prompt_str()
+    assert 'Context name: <name>Python</name>' in prompt
+    assert '<document name="lecture.pdf">\nSome notes\nMore notes\n</document>' in prompt
+    assert '<document name="Pasted "code"">\nExample: a < b\n</document>' in prompt
+
+
 def test_desc_html_renders_only_details(app: Flask) -> None:
     item = ContextConfig(
         name='Python',
         details='Some **details**',
         guidance='secret-guidance-term',
         avoid='secret-avoid-term',
+        documents=[ContextDocument(filename='private.pdf', text='private-document-content')],
     )
     with app.app_context():
         description = item.desc_html()
@@ -175,6 +203,8 @@ def test_desc_html_renders_only_details(app: Flask) -> None:
     assert 'Details:' not in description
     assert 'secret-guidance-term' not in description
     assert 'secret-avoid-term' not in description
+    assert 'private.pdf' not in description
+    assert 'private-document-content' not in description
 
 
 @pytest.mark.parametrize('details', ['', '   ', '\r\n\t'])

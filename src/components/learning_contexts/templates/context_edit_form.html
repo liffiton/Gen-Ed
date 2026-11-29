@@ -7,16 +7,21 @@ SPDX-License-Identifier: AGPL-3.0-only
 {% extends "base.html" %}
 
 {% block body %}
-<section class="section">
+<section class="section"
+         x-data='{ contextDocuments: [
+           {% for doc in item.documents %}
+             {{ {"filename": doc.filename, "text": doc.text} | tojson }},
+           {% endfor %}
+         ] }'>
   <div class="container">
     {# djlint: off H025 -- the <form...> is not actually an orphan #}
     {% if item.row_id %}
       {# We're editing an existing context. #}
       <h1 class="title">Editing context '{{ item.name }}' in class '{{ auth.cur_class.class_name }}'</h1>
-      <form class="wide-labels" action="{{ url_for(".update_item", item_id=item.row_id) }}" method="post">
+      <form class="wide-labels" action="{{ url_for(".update_item", item_id=item.row_id) }}" method="post" enctype="multipart/form-data">
     {% else %}
       <h1 class="title">Create context in class '{{ auth.cur_class.class_name }}'</h1>
-      <form class="wide-labels" action="{{ url_for(".create_item") }}" method="post">
+      <form class="wide-labels" action="{{ url_for(".create_item") }}" method="post" enctype="multipart/form-data">
     {% endif %}
     {# djlint: on #}
 
@@ -51,8 +56,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 
         <div class="field is-horizontal">
           <div class="field-label is-normal">
-            <label class="label">Additional instructions<br>(not shown to students)</label>
-            <p class="help-text">These are sent to the language model but are not shown to students.</p>
+            <label class="label">Additional instructions and context<br>(not shown to students)</label>
+            <p class="help-text">These are sent to the language model when generating responses, but they are not shown to students.</p>
           </div>
           <div class="field-body">
             <div class="field">
@@ -73,6 +78,10 @@ SPDX-License-Identifier: AGPL-3.0-only
                     <textarea class="textarea" name="avoid" id="avoid" rows=4>{{ item.avoid }}</textarea>
                   </div>
                 </div>
+
+                {% from "document_uploader.html" import doc_uploader %}
+                {{ doc_uploader(div_class_string='field mt-4', documents_var='contextDocuments') }}
+
               </div>
             </div>
           </div>
