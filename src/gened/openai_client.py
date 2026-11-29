@@ -1,3 +1,4 @@
+from http import HTTPStatus
 from typing import Any, TypeAlias
 
 import openai
@@ -38,9 +39,11 @@ class OpenAIClient:
         match e:
             case openai.APITimeoutError():
                 user_msg = "Error (APITimeoutError).  The system timed out producing the response.  Please try again."
+            case openai.APIStatusError(status_code=HTTPStatus.PAYMENT_REQUIRED):
+                user_msg = "Error (402 Payment Required).  The API key may have exceeded its budget.  The person who manages the key should check billing and spending limits with the LLM provider."
             case openai.RateLimitError():
                 if "exceeded your current quota" in str(e):
-                    user_msg = "Error (RateLimitError).  The API key for this class has exceeded its current quota (https://platform.openai.com/docs/guides/rate-limits/usage-tiers).  The instructor should check their API plan and billing details.  Possibly the key is in the free tier, which does not cover the models used here."
+                    user_msg = "Error (RateLimitError).  The API key for this class has exceeded its current quota (https://platform.openai.com/docs/guides/rate-limits/usage-tiers).  The instructor should check their API plan and billing details."
                 elif "have no credits remaining" in str(e):
                     user_msg = "Error (RateLimitError).  The API key for this class has no credits remaining.  The instructor should check their LLM provider API plan and billing details.  This tool will not work until credits are added."
                 else:
