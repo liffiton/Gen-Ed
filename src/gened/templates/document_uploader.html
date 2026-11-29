@@ -320,7 +320,7 @@ SPDX-License-Identifier: AGPL-3.0-only
           <div class="content box">
             <h3 x-text="editingFilename"></h3>
             <p x-show="origWordCount > 50000" class="has-text-danger ml-1">
-            (<span x-text="origWordCount"></span> extracted words exceeded 50000 word limit &mdash; text was truncated)
+            (<span x-text="origWordCount"></span> extracted words exceeded 50,000 word limit &mdash; text was truncated)
             </p>
             <pre
                 style="white-space: pre-wrap; height: 60vh; overflow-y: auto;"
@@ -359,11 +359,11 @@ SPDX-License-Identifier: AGPL-3.0-only
     </div>
     {%- else -%}
     <div class="content mb-3" x-cloak x-show="documents.length && (ctx_size_all)">
-      <p>Context size <span class="help-text">(keep below 50,000 words to avoid latency and cost increases)</span>:</p>
+      <p>Context size <span class="help-text">(keep below 20,000 words to avoid latency and cost increases)</span>:</p>
       <ul class="mt-1">
         <li>
           <span x-text="ctx_size_all"></span> words
-          <span x-show="ctx_size_all > 50000" class="has-text-warning-dark">⚠️ Warning: this is a lot, and it will increase latency and cost.</span>
+          <span x-show="ctx_size_all > 20000" class="has-text-warning-dark">⚠️ Warning: this is a lot, and it will increase latency and cost.</span>
         </li>
       </ul>
     </div>
