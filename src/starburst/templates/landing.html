@@ -7,48 +7,203 @@ SPDX-License-Identifier: AGPL-3.0-only
 {% extends "base.html" %}
 
 {% block body %}
-<section class="section">
+<style>
+.title { font-family: Charter, "Iowan Old Style", "Palatino Linotype", Georgia, serif; }
+svg.diagram { max-width: 80%; }
+</style>
+
+{# 1. Hero -#}
+<section class="hero">
+  <div class="hero-body" style="display: flex; justify-content: center; align-items: center; gap: 20px; flex-wrap: wrap;">
+    <svg aria-hidden="true" style="width: 25%; max-width: 20em; min-width: 10em;" viewBox="0 0 10 10"><use href="#svg_app_logo" /></svg>
+    <div style="max-width: 60em;">
+      <h1 class="title is-1">AI tutors you shape for your course.</h1>
+      <p class="subtitle is-4 mb-3">
+        Starburst is a set of <strong class="has-text-success">AI-powered learning tools</strong> built around instructor control.
+      </p>
+      <p class="subtitle is-4">
+        Build Socratic tutors around your readings, assignments, and modules, share a link with your students, and see how every conversation went.
+      </p>
+      <div class="buttons is-align-items-center mb-5">
+        {% if auth.user %}
+        <a class="button is-link is-medium" href="{{ url_for('classes.class_home') }}">Go to your dashboard</a>
+        {% else %}
+        <a class="button is-link is-medium" href="/auth/login">Sign in to try it for free</a>
+        {% endif %}
+        <a class="button is-outlined is-link ml-5" href="#idea">
+          <div class="icon-text">
+            <span>See how it works</span>
+            <svg class="icon" aria-hidden="true"><use href="#svg_corner_right_down"></use></svg>
+          </div>
+        </a>
+      </div>
+      <p class="is-italic">Also included: a brainstorming partner for paper topics and a tool for quick feedback on writing mechanics.</p>
+    </div>
+  </div>
+</section>
+ 
+{# 2. Two kinds of tutors -#}
+<section class="section has-background-light" id="idea">
   <div class="container">
-    <div class="message box p-0">
-      <div class="message-header">
-        <h1 class="is-size-1 has-text-weight-bold" style="">A collection of AI-powered tools for learning.</h1>
+    <h2 class="title is-2">Two kinds of tutors.</h2>
+    <div class="columns is-variable is-8">
+      <div class="column is-6">
+        <h3 class="icon-text is-flex is-size-4 has-text-weight-semibold has-text-dark mb-2">
+          <svg class="icon is-medium" aria-hidden="true"><use href="#svg_messages_square"></use></svg>
+          <span>Inquiry tutors</span>
+        </h3>
+        <svg class="diagram has-text-dark my-2 mx-6" width="340" height="195" viewBox="0 0 340 195" role="img" aria-label="Three instructor-defined learning contexts, labeled Course, Assignment, and Module, each leading into an open chat with a tutor.">
+          <!-- Header label -->
+          <text x="62" y="18" fill="currentColor" font-family="system-ui, sans-serif" font-size="14" font-weight="600" text-anchor="middle">Learning contexts</text>
+
+          <!-- Left context boxes -->
+          <g fill="#fff" stroke="currentColor" stroke-width="1.5">
+          <rect x="4" y="30" width="116" height="38" rx="6"/>
+          <rect x="4" y="88" width="116" height="38" rx="6"/>
+          <rect x="4" y="146" width="116" height="38" rx="6"/>
+          </g>
+
+          <!-- Right destination box -->
+          <rect x="200" y="60" width="136" height="94" rx="12" fill="#ffe08a" stroke="currentColor" stroke-width="1.5"/>
+
+          <!-- Connectors with rounded corners & wider arrowhead -->
+          <g fill="none" stroke="#777" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+          <!-- Top branch: straight out -> rounded corner -> straight down -> rounded corner -> merge -->
+          <path d="M122 49 H148 Q160 49 160 61 V95 Q160 107 172 107 H194"/>
+          <!-- Middle straight branch -->
+          <path d="M122 107 H194"/>
+          <!-- Bottom branch: straight out -> rounded corner -> straight up -> rounded corner -> merge -->
+          <path d="M122 165 H148 Q160 165 160 153 V119 Q160 107 172 107 H194"/>
+          <!-- Wider arrowhead -->
+          <path d="M186 99 L197 107 L186 115"/>
+          </g>
+
+          <!-- Labels -->
+          <g fill="currentColor" font-family="system-ui, sans-serif" font-size="15" text-anchor="middle">
+          <text x="62" y="54">Course</text>
+          <text x="62" y="112">Assignment</text>
+          <text x="62" y="170">Module</text>
+          </g>
+
+          <g fill="currentColor" font-family="system-ui, sans-serif" font-size="16" font-weight="500" text-anchor="middle">
+          <text x="268" y="102">Open chat</text>
+          <text x="268" y="123">with a tutor</text>
+          </g>
+        </svg>
+        <div class="content is-medium">
+          <p>Open-ended Socratic conversations. A student starts from a topic or a question, and the tutor guides them with questions rather than handing over answers.</p>
+          <p>You can define learning contexts, such as for a course, an assignment, or a module. Students choose one or follow your link, and the tutor works with that context built in.</p>
+        </div>
       </div>
 
-      <div class="message-body content is-size-3">
-
-        <h2 class="is-size-2">
+      <div class="column is-6">
+        <h3 class="icon-text is-flex is-size-4 has-text-weight-semibold has-text-dark mb-2">
           <svg class="icon is-medium" aria-hidden="true"><use href="#svg_messages_square"></use></svg>
-          Chat with an AI Tutor
-          {% if auth.user %}
-            <a class="button is-link ml-3 mt-1" href="{{ url_for('tutors.new_chat_form') }}">
-              Try it now
-            </a>
-          {% endif %}
-        </h2>
-        <p>Work with focused tutors created by your instructor to help you learn and practice a particular concept.  Or have a chat with a tutor on a topic of your choice.</p>
+          <span>Focused tutors</span>
+        </h3>
+        <svg class="diagram has-text-dark my-3 mx-6" width="320" height="160" viewBox="0 -10 320 160" role="img" aria-label="A plan of three learning objectives: the first complete, the second in progress, the third not started.">
+          <rect x="4" y="4" width="312" height="14" rx="7" fill="#fff" stroke="currentColor" stroke-width="1.5"/>
+          <rect x="4" y="4" width="130" height="14" rx="7" fill="#ffe08a" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="20" cy="56" r="11" fill="#00d1b2"/>
+          <path d="M14 56 l4 4 l8 -8" fill="none" stroke="#fff" stroke-width="2.2"/>
+          <circle cx="20" cy="96" r="11" fill="#ffe08a" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="20" cy="96" r="3.5" fill="currentColor"/>
+          <circle cx="20" cy="136" r="11" fill="#fff" stroke="currentColor" stroke-width="1.5"/>
+          <g font-family="system-ui, sans-serif" font-size="13">
+          <text x="42" y="61" font-size="16" fill="currentColor">1. Recall the key terms</text>
+          <text x="42" y="101" font-size="16" fill="currentColor">2. Explain them in your own words</text>
+          <text x="42" y="141" font-size="16" fill="#7a7a7a">3. Apply them to a new example</text>
+          </g>
+        </svg>
+        <div class="content is-medium">
+          <p>You write a plan: a set of learning objectives and the questions the tutor should ask for each. Students see the plan and their progress through it as they chat.</p>
+          <p>Build one around a reading or video and assign it to the whole class. It can work as a low-stakes reading quiz with a benefit: a student who skipped the reading stands out in a quick look at the chat, while those who did it get to work with the material and check their understanding right away.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+ 
+{# 3. The focused tutor -#}
+<section class="section">
+  <div class="container">
+    <div class="columns">
+      <div class="column is-4 is-offset-1">
+        <h2 class="title is-2"><span class="is-italic has-text-primary">Focused Tutors:</span><br>Like a thirty-minute chat with each student after the reading.</h2>
+      </div>
+      <div class="column is-6 content is-medium">
+        <p>When students finish a reading, it would be great to chat with them about it. We could find gaps in their understanding, fill those in, and answer whatever questions came up. We don't have time to do that with every student.</p>
+        <p>A Starburst tutor can. You decide what it covers and how it guides the conversation, and you can read every chat afterward to see where your students are.</p>
+      </div>
+    </div>
+  </div>
+</section>
 
-        <h2 class="is-size-2">
+{# 4. You stay in control -#}
+<section class="section has-background-light">
+  <div class="container">
+    <h2 class="title is-2">You stay in control</h2>
+    <div class="columns is-variable is-8">
+      <div class="column is-4">
+        <p class="title is-1 has-text-primary mb-2">1</p>
+        <h3 class="is-size-4 has-text-weight-semibold has-text-dark mb-2">Set up a tutor</h3>
+        <p class="content is-medium">Define a learning context for an inquiry tutor or a plan of objectives and questions for a focused tutor. Both can be tailored to your class.</p>
+      </div>
+      <div class="column is-4">
+        <p class="title is-1 has-text-primary mb-2">2</p>
+        <h3 class="is-size-4 has-text-weight-semibold has-text-dark mb-2">Share it with your class</h3>
+        <p class="content is-medium">Students join your course with a registration link, then start chatting with the tutors you’ve made.</p>
+      </div>
+      <div class="column is-4">
+        <p class="title is-1 has-text-primary mb-2">3</p>
+        <h3 class="is-size-4 has-text-weight-semibold has-text-dark mb-2">Read the chats</h3>
+        <p class="content is-medium">See the queries and full conversations of any student in your classes, so you know what they understood and where they had trouble.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+{# 5. Getting started -#}
+<section class="section">
+  <div class="container">
+    <h2 class="title is-2">Getting started is light</h2>
+    <div class="columns is-variable is-8">
+      <div class="column is-6">
+        <h3 class="is-size-4 has-text-weight-semibold has-text-dark mb-2">Costs</h3>
+        <div class="content is-medium">
+          <p>Starburst is free for IWU instructors. Elsewhere, you connect your own API key for your course. Costs are typically very low, though they vary with how long chats run.</p>
+          <p>Anyone can try Starburst with a number of free queries without joining a class.  Just sign in to try it.</p>
+        </div>
+      </div>
+      <div class="column is-6">
+        <h3 class="is-size-4 has-text-weight-semibold has-text-dark mb-2">Setup</h3>
+        <div class="content is-medium">
+          <p>Inquiry tutors work right away. A simple focused tutor takes about ten minutes, and AI-assisted drafting can suggest objectives and questions for you to edit.</p>
+          <p>IWU instructors connect through a link in Canvas; get in touch and we’ll set it up. Everyone else signs in with Google. Students join your course with a registration link.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+{# 6. Also included -#}
+<section class="section has-background-light">
+  <div class="container">
+    <h2 class="title is-2">Also included</h2>
+    <div class="columns is-variable is-8">
+      <div class="column is-6">
+        <h3 class="icon-text is-size-4 has-text-weight-semibold has-text-dark mb-2">
           <svg class="icon is-medium" aria-hidden="true"><use href="#svg_qmark_circle"></use></svg>
-          Generate Paper Ideas
-          {% if auth.user %}
-            <a class="button is-link ml-3 mt-1" href="{{ url_for('paper_ideas.help_form') }}">
-              Try it now
-            </a>
-          {% endif %}
-        </h2>
-        <p>Explore writing topics.  It's like a brainstorming partner, suggesting keywords, concepts, and connections related to the seeds you provide.</p>
-
-        <h2 class="is-size-2">
+          <span>Generate paper ideas</span>
+        </h3>
+        <p class="content is-size-5">A brainstorming partner for writing topics. Give it a few seeds and it suggests keywords, concepts, and connections.</p>
+      </div>
+      <div class="column is-6">
+        <h3 class="icon-text is-size-4 has-text-weight-semibold has-text-dark mb-2">
           <svg class="icon is-medium" aria-hidden="true"><use href="#svg_pencil"></use></svg>
-          Check Writing
-          {% if auth.user %}
-            <a class="button is-link ml-3 mt-1" href="{{ url_for('language_helper.help_form') }}">
-              Try it now
-            </a>
-          {% endif %}
-        </h2>
-        <p>Get quick, simple feedback on the mechanics and correctness of your writing.  It's most useful when learning a second language (or third, or fourth, ...).</p>
-
+          <span>Check writing</span>
+        </h3>
+        <p class="content is-size-5">Quick, simple feedback on the mechanics and correctness of writing. Most useful for people learning a second language, or a third, or a fourth.</p>
       </div>
     </div>
   </div>
