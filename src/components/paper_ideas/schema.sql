@@ -19,7 +19,5 @@ CREATE TABLE paper_ideas_queries (
     FOREIGN KEY(role_id) REFERENCES roles(id)
 );
 
-DROP INDEX IF EXISTS paper_ideas_queries_by_user;
-CREATE INDEX paper_ideas_queries_by_user ON paper_ideas_queries(user_id);
-DROP INDEX IF EXISTS paper_ideas_queries_by_role;
+CREATE INDEX paper_ideas_queries_by_user_time ON paper_ideas_queries(user_id, query_time);
 CREATE INDEX paper_ideas_queries_by_role ON paper_ideas_queries(role_id);

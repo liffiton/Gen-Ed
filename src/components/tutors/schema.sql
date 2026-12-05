@@ -12,7 +12,5 @@ CREATE TABLE chats (
     FOREIGN KEY(user_id) REFERENCES users(id),
     FOREIGN KEY(role_id) REFERENCES roles(id)
 );
-DROP INDEX IF EXISTS chats_by_user;
-CREATE INDEX chats_by_user ON chats(user_id);
-DROP INDEX IF EXISTS chats_by_role;
+CREATE INDEX chats_by_user_time ON chats(user_id, chat_started);
 CREATE INDEX chats_by_role ON chats(role_id);

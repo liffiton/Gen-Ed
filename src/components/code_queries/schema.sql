@@ -31,7 +31,5 @@ CREATE TABLE code_queries (
     FOREIGN KEY(role_id) REFERENCES roles(id),
     FOREIGN KEY(context_string_id) REFERENCES context_strings(id)
 );
-DROP INDEX IF EXISTS code_queries_by_user;
-CREATE INDEX code_queries_by_user ON code_queries(user_id);
-DROP INDEX IF EXISTS code_queries_by_role;
+CREATE INDEX code_queries_by_user_time ON code_queries(user_id, query_time);
 CREATE INDEX code_queries_by_role ON code_queries(role_id);

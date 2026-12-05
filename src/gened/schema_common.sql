@@ -119,6 +119,7 @@ CREATE TABLE roles (
 );
 CREATE UNIQUE INDEX  roles_user_class_unique ON roles(user_id, class_id) WHERE user_id != -1;  -- not unique for deleted users
 CREATE INDEX roles_by_class_id ON roles(class_id);
+CREATE INDEX roles_by_user_created ON roles(user_id, created);
 
 -- Store/manage demonstration links
 CREATE TABLE demo_links (

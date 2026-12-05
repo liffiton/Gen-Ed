@@ -127,18 +127,73 @@ def drop_views() -> None:
     db.commit()
 
 
+def _user_activity_view_sql(activity_sources: list[tuple[str, str]]) -> str:
+    """Build the SQL for ``v_user_activity``, with one row per eligible user.
+
+    The CTE calculates each user's account creation time, latest activity across
+    component tables, latest role creation time, and latest class creation time.
+    The outer SELECT takes the latest of those four timestamps.
+
+    ``activity_sources`` contains the registered component tables and their
+    timestamp columns. Their timestamps are combined with ``UNION ALL`` and
+    ``MAX``; if there are no such sources, ``last_query_time`` is ``NULL``.
+    """
+    if activity_sources:
+        unions = " UNION ALL ".join(
+            f"SELECT {time_col} AS t FROM {table_name} WHERE user_id = users.id"  # noqa: S608
+            for table_name, time_col in activity_sources
+        )  # table and column names come from statically registered components
+        last_query_time = f"(SELECT MAX(t) FROM ({unions}))"  # noqa: S608
+    else:
+        last_query_time = "NULL"
+
+    return f"""
+        CREATE VIEW v_user_activity AS
+        WITH activity_by_user AS (
+            SELECT
+                users.id,
+                users.display_name,
+                users.display_extra,
+                auth_providers.name AS auth_provider,
+                users.delete_status,
+                -- Cast to TEXT so PARSE_DECLTYPES leaves this timestamp as a string.
+                CAST(users.created AS TEXT) AS created,
+                {last_query_time} AS last_query_time,
+                (SELECT MAX(roles.created) FROM roles WHERE roles.user_id=users.id) AS last_role_created_time,
+                (SELECT MAX(classes_user.created) FROM classes_user WHERE classes_user.creator_user_id=users.id) AS last_class_created_time
+            FROM users
+            LEFT JOIN auth_providers ON auth_providers.id=users.auth_provider
+            WHERE
+                NOT users.is_admin
+                AND users.id != -1
+                AND users.delete_status != 'deleted'
+        )
+        SELECT
+            *,
+            -- Timestamps are text, so '' sorts before any timestamp and represents missing values.
+            MAX(
+                IFNULL(created, ''),
+                IFNULL(last_query_time, ''),
+                IFNULL(last_role_created_time, ''),
+                IFNULL(last_class_created_time, '')
+            ) AS last_activity
+        FROM activity_by_user
+    """  # noqa: S608 -- table and column names come from statically registered components
+
+
 def rebuild_views() -> None:
     """ Populate the database with views built for/from registered components. """
     db = get_db()
 
     components = get_registered_components()
-    data_sources = (component.data_source for component in components if component.data_source is not None)
+    # (table, time column) for each component that records activity times
+    activity_sources = [
+        (ds.table_name, ds.time_col)
+        for ds in (component.data_source for component in components)
+        if ds is not None and ds.time_col is not None
+    ]
     union_parts = []
-    for ds in data_sources:
-        time_col = ds.time_col
-        if time_col is None:
-            continue  # no activity to monitor in this table
-        table_name = ds.table_name
+    for table_name, time_col in activity_sources:
         union_parts.append(f"""
             SELECT
                 '{table_name}' AS component,
@@ -163,30 +218,7 @@ def rebuild_views() -> None:
         raise
 
     db.execute("DROP VIEW IF EXISTS v_user_activity")
-    db.execute("""
-        CREATE VIEW v_user_activity AS
-        SELECT
-            users.id,
-            users.display_name,
-            users.display_extra,
-            auth_providers.name AS auth_provider,
-            users.delete_status,
-            MAX(users.created) AS created,  -- [taking the max of one value] just so it's the same string format as the others
-            MAX(v_user_items.entry_time) AS last_query_time,
-            MAX(roles.created) AS last_role_created_time,
-            MAX(classes_user.created) AS last_class_created_time,
-            MAX(IFNULL(users.created, ""), IFNULL(v_user_items.entry_time, ""), IFNULL(roles.created, ""), IFNULL(classes_user.created, "")) AS last_activity
-        FROM users
-        LEFT JOIN auth_providers ON auth_providers.id=users.auth_provider
-        LEFT JOIN v_user_items ON v_user_items.user_id=users.id
-        LEFT JOIN roles ON roles.user_id=users.id
-        LEFT JOIN classes_user ON classes_user.creator_user_id=users.id
-        WHERE
-            NOT users.is_admin
-            AND users.id != -1
-            AND users.delete_status != 'deleted'
-        GROUP BY users.id
-    """)
+    db.execute(_user_activity_view_sql(activity_sources))
     # validate view immediately
     try:
         db.execute("SELECT 1 FROM v_user_activity")
