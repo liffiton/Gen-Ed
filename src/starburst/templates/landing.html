@@ -28,7 +28,7 @@ svg.diagram { max-width: 80%; }
         {% if auth.user %}
         <a class="button is-link is-medium" href="{{ url_for('classes.class_home') }}">Go to your dashboard</a>
         {% else %}
-        <a class="button is-link is-medium" href="/auth/login">Sign in to try it for free</a>
+        <a class="button is-link is-medium" href="{{ url_for('auth.login') }}">Sign in to try it for free</a>
         {% endif %}
         <a class="button is-outlined is-link ml-5" href="#idea">
           <div class="icon-text">
