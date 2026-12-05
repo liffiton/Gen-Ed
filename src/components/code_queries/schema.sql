@@ -33,3 +33,4 @@ CREATE TABLE code_queries (
 );
 CREATE INDEX code_queries_by_user_time ON code_queries(user_id, query_time);
 CREATE INDEX code_queries_by_role ON code_queries(role_id);
+CREATE INDEX code_queries_by_context_string ON code_queries(context_string_id) WHERE context_string_id IS NOT NULL;
