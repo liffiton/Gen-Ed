@@ -1,6 +1,6 @@
 # LTI 1.3 Migration Plan
 
-Status: **planning / discussion** — Decisions 1–4 recorded; remaining §8 questions need confirmation before implementation begins.
+Status: **planning / discussion** — Decisions 1–5 recorded; remaining §9 questions need confirmation before implementation begins.
 Origin: `TODO.txt` — *"LTI: Migrate to 1.3 — Investigate existing LTI 1.3 libraries / Select one / Migrate."*
 
 ---
@@ -11,6 +11,10 @@ Replace the framework's LMS integration (currently LTI 1.1 via `pylti`) with LTI
 (LTI Advantage), using the **`pylti1p3next`** library. LTI is core framework functionality
 (`src/gened/lti.py`), so both applications (`codehelp`, `starburst`) and all components that
 participate in deep linking benefit from the migration.
+
+Platform scope: **Canvas (primary) and Moodle are must-support** (both have setup docs today);
+Blackboard / D2L / Sakai / Open edX / etc. are best-effort follow-ups, verified against their
+quirks (e.g., D2L key rotation, Blackboard shared registrations) when demanded.
 
 ---
 
@@ -88,7 +92,7 @@ Alternatives not chosen:
 2. **Key management** — one global RSA keypair per app, DB-stored, with a public JWKS endpoint
    (Decision 4).
 3. **Per-platform quirks** — e.g., Canvas ("one issuer ~ many client-ids"), Blackboard shared
-   registrations, D2L key rotation (§8 Q7).
+   registrations, D2L key rotation (§9 Q5).
 4. **Ops** — unaudited dependency; pin `pylti1p3next~=2.0`, watch upstream, and be prepared to
    fork if needed.
 
@@ -143,7 +147,45 @@ each app has its own database), rather than per-registration keypairs.
 
 ---
 
-## 7. LTI 1.1 → 1.3 differences affecting this codebase
+## 7. Decision 5 — User identity scheme: `ext_id = "{registration_id}_{sub}"`
+
+**Decision: 1.3 users are identified by `ext_id = "{registration_id}_{sub}"`** (2026-12), where
+`registration_id` is the `lti_registrations` row ID (Decision 3) and `sub` is the ID-token subject
+claim. The launch is **rejected if `sub` is absent**. Email is *not* part of the key (unlike 1.1's
+`{consumer}_{lti_user_id}_{email}`); `users.email` is still stored and updated on every launch via
+`ext_login_update_or_create`'s update path.
+
+Rationale & platform research (for the must-support LMSes, §1):
+
+1. **Spec guarantees are registration-scoped.** `sub` is only guaranteed stable and unique *within*
+   a registration (`iss` + `client_id`); OIDC permits platforms to return different `sub` values for
+   the same user under different `client_id`s. Any scheme relying on cross-registration stability of
+   `sub` relies on unspecified behavior.
+2. **Canvas shares one issuer across institutions.** All Instructure-hosted instances use
+   `https://canvas.instructure.com` as the issuer regardless of institution domain (Instructure
+   launch-overview docs; [canvas-lms#1935](https://github.com/instructure/canvas-lms/issues/1935)),
+   and `sub` is an opaque UUIDv4 always included regardless of the key's `privacy_level`. A
+   `{iss}_{sub}` scheme would therefore rest on Canvas UUIDs never colliding *across institutions*;
+   if that ever broke (e.g., self-hosted Canvas with non-UUID subs), two different humans would
+   silently share one account — a PII leak.
+3. **Moodle obfuscates `sub` per tool.** Moodle's issuer is per-site, but its `sub` is an obfuscated
+   value generated per tool registration (pairwise-ish), so `{iss}_{sub}` would not deliver account
+   continuity across registrations there anyway.
+4. **Rejected alternative `{iss}_{sub}`:** its one advantage — same-issuer re-registration continuity
+   — is only half a benefit regardless (classes stay keyed on `registration_id` per Decision 3, so
+   re-created registrations orphan class data even when accounts survive), and it carries the
+   collision risk above.
+5. **Cost accepted:** deleting + re-creating a registration orphans user accounts and classes —
+   already covered by Decision 1 (fresh registrations ⇒ fresh accounts is acceptable). Mitigations:
+   the admin deletion guard (block deleting a registration referenced by `classes_lti`) plus
+   admin/docs guidance to *edit registrations in place rather than delete-and-recreate*.
+6. **Dropping email from the key** also fixes a 1.1 quirk (accounts orphaned when a user's email
+   changed) and matches 1.3 reality, where email claims are often absent (Canvas `privacy_level`,
+   Moodle).
+
+---
+
+## 8. LTI 1.1 → 1.3 differences affecting this codebase
 
 `pylti1p3next` handles the OIDC third-party-initiated login flow and ID-token JWT verification.
 The protocol differences that directly affect this codebase are:
@@ -158,15 +200,15 @@ The protocol differences that directly affect this codebase are:
   new launch flow.
 - **Roles**: 1.3 roles are URIs (`http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor`,
   `#Learner`, `#TeachingAssistant`, …) rather than short strings.
-- **Identity**: 1.3 user ID is the `sub` claim (per-`client_id` on some LMSes); new `ext_id`
-  scheme is open (§8 Q6).
+- **Identity**: 1.3 user ID is the `sub` claim (per-`client_id` on some LMSes); users are keyed by
+  `ext_id = "{registration_id}_{sub}"` (Decision 5).
 - **Registration data**: replaces `(lti_consumer, lti_secret)` with issuer, `client_id`,
   `auth_login_url`, `auth_token_url`, (`auth_audience`), `key_set_url`, `deployment_id`(s), and
   tool public key/JWKS. No `config.xml` cartridge in 1.3.
 
 ---
 
-## 8. Open questions
+## 9. Open questions
 
 ### Scope & protocol
 
@@ -176,37 +218,32 @@ The protocol differences that directly affect this codebase are:
    submission review, and course groups = out of scope for now.
 2. **Manual registration or Dynamic Registration?**
    Suggested: manual first (matches current admin flow); dynamic later if demand exists.
-3. **Which LMSes must be supported?**
-   Canvas (primary) and Moodle (both have setup docs today), then Blackboard / D2L / Sakai /
-   Open edX / etc. as needed.
-4. **New-window vs. iframe launches?**
+3. **New-window vs. iframe launches?**
    `GenEdSessionInterface` already handles `SameSite=None` for iframes (§2), so decide the
    desired 1.3 launch UX and verify iframe behavior during implementation.
-5. **LMS-initiated only, or also tool-initiated flows?** (Assume LMS-initiated only.)
+4. **LMS-initiated only, or also tool-initiated flows?** (Assume LMS-initiated only.)
 
 ### Data model & security
 
-6. **User identity scheme for 1.3:** `sub` is per-`client_id` on some LMSes. Proposed:
-   `ext_id = "{registration_id}_{sub}"` (or `{iss}_{sub}`); confirm per supported LMS.
-7. **Platform JWKS caching:** D2L rotates keys ~hourly; keep cache lifetimes short or rely on
+5. **Platform JWKS caching:** D2L rotates keys ~hourly; keep cache lifetimes short or rely on
    HTTP cache headers.
 
 ### UX, components & roles
 
-8. **Admin registration UI:** what values must the admin copy *into* the LMS (Canvas Developer
+6. **Admin registration UI:** what values must the admin copy *into* the LMS (Canvas Developer
    Key, Moodle tool config), and should per-LMS instructions be shown in the admin UI?
-9. **Saved deep-link parameter scheme:** keep the existing `dl_table`/`dl_link`/`content_id`
+7. **Saved deep-link parameter scheme:** keep the existing `dl_table`/`dl_link`/`content_id`
    query-param scheme for saved-link re-launches, or introduce a new custom-param scheme?
    Affects `_resolve_deep_link()` and components' `ConfigShareLink` URLs.
-10. **Role mapping:** 1.3 role URIs → `instructor`/`student`; confirm TA/designer/observer
+8. **Role mapping:** 1.3 role URIs → `instructor`/`student`; confirm TA/designer/observer
     handling (today: TA → `instructor`, everything else → `student`).
 
 ---
 
-## 9. Implementation outline
+## 10. Implementation outline
 
 Phases are indicative; ordering within a phase is flexible. Each phase should keep the test suite
-green (§10).
+green (§11).
 
 ### Phase 1 — Foundations
 
@@ -224,9 +261,10 @@ green (§10).
    `FlaskOIDCLogin.redirect(target_link_uri)`; keep parity with `lti_error` handling.
 7. **Launch callback endpoint** (e.g., `POST /lti/launch`): `FlaskMessageLaunch` validation,
    port `_validate_launch()` checks (required claims, name/email) onto 1.3 claims, and map roles
-   from role URIs (Q10).
-8. **Provisioning**: new `ext_id` scheme (Q6); `get_or_create_lti_class` keyed on the new
-   registration; preserve `query_tokens=0` default and per-registration `llm_api_key`/`model_id`.
+   from role URIs (Q8).
+8. **Provisioning**: `ext_id = "{registration_id}_{sub}"`, `sub` required, email dropped from
+   the key (Decision 5); `get_or_create_lti_class` keyed on the new registration; preserve
+   `query_tokens=0` default and per-registration `llm_api_key`/`model_id`.
 
 ### Phase 3 — Deep linking
 
@@ -234,7 +272,7 @@ green (§10).
    gate as today.
 10. **Content-select page rework**: reuse `_lti_select_options()` / `lti_content_select.html`
     content-item construction, submitting via a **signed JWT** to `deep_link_return_url`.
-11. **Saved deep-link launches**: resolve saved-link params (Q9) inside the 1.3 launch flow via
+11. **Saved deep-link launches**: resolve saved-link params (Q7) inside the 1.3 launch flow via
     `_resolve_deep_link()`, preserving fallback-flash behavior on unresolvable links.
 12. Verify components' `ConfigShareLink.render_url(...)` URLs work as 1.3 `target_link_uri`
     values (absolute URLs, query args preserved through the LMS round-trip).
@@ -242,8 +280,8 @@ green (§10).
 ### Phase 4 — Admin UI
 
 13. **Registration form** (`src/gened/admin/consumers.py` + templates): new registration fields,
-    key generation/JWKS URL display, deletion guards (`classes_lti` check), and per-LMS setup
-    instructions (Q8).
+    key generation/JWKS URL display, deletion guards (`classes_lti` check) and "edit in place,
+    don't delete-and-recreate" guidance (Decision 5), and per-LMS setup instructions (Q6).
 14. Replace/augment `reload_consumers()` with the DB-backed `ToolConf`.
 
 ### Phase 5 — Tests
@@ -272,7 +310,7 @@ green (§10).
 
 ---
 
-## 10. Verification
+## 11. Verification
 
 - Standard test/lint suite (`pytest`, `mypy`, `ruff check --fix`, `djlint src`).
 - Manual integration test against the **IMS reference tool** (`lti-ri.imsglobal.org`) and a
@@ -280,10 +318,10 @@ green (§10).
 - Confirm end-to-end: launch → login → provisioned user/class → content-select deep link →
   saved-link re-launch → fallback behavior on bad links, plus nonce replay rejection.
 
-## 11. Risks & mitigations
+## 12. Risks & mitigations
 
 | Risk | Mitigation |
 |---|---|
 | Library stalls / vulnerabilities | Pin `pylti1p3next~=2.0`; multi-maintainer org reduces risk; fork if needed (§4) |
-| Platform key rotation (D2L ~hourly) | Short JWKS cache lifetimes or HTTP-cache-header-based caching (§8 Q7) |
+| Platform key rotation (D2L ~hourly) | Short JWKS cache lifetimes or HTTP-cache-header-based caching (§9 Q5) |
 | Per-platform quirks in the wild | "One issuer ~ many client-ids" config model; manual integration testing per LMS |
