@@ -19,14 +19,15 @@ svg.diagram { max-width: 80%; }
     <div style="max-width: 60em;">
       <h1 class="title is-1">AI tutors you shape for your course.</h1>
       <p class="subtitle is-4 mb-3">
-        Starburst is a set of <strong class="has-text-success">AI-powered learning tools</strong> built around instructor control.
+      <strong>Starburst</strong> is a set of <strong class="has-text-success">AI-powered learning tools</strong> built around instructor control.
       </p>
-      <p class="subtitle is-4">
+      <p class="subtitle is-4 mb-3">
         Build Socratic tutors around your readings, assignments, and modules, share a link with your students, and see how every conversation went.
       </p>
+      <p class=" subtitle is-5 is-italic">Also included: a brainstorming partner for paper topics and a tool for feedback on writing mechanics that points to issues without giving fixes.</p>
       <div class="buttons is-align-items-center mb-5">
         {% if auth.user %}
-        <a class="button is-link is-medium" href="{{ url_for('classes.class_home') }}">Go to your dashboard</a>
+        <a class="button is-link is-medium" href="{{ url_for('classes.class_home') }}">Go to your course homepage</a>
         {% else %}
         <a class="button is-link is-medium" href="{{ url_for('auth.login') }}">Sign in to try it for free</a>
         {% endif %}
@@ -37,7 +38,6 @@ svg.diagram { max-width: 80%; }
           </div>
         </a>
       </div>
-      <p class="is-italic">Also included: a brainstorming partner for paper topics and a tool for quick feedback on writing mechanics.</p>
     </div>
   </div>
 </section>
@@ -47,6 +47,31 @@ svg.diagram { max-width: 80%; }
   <div class="container">
     <h2 class="title is-2">Two kinds of tutors.</h2>
     <div class="columns is-variable is-8">
+      <div class="column is-6">
+        <h3 class="icon-text is-flex is-size-4 has-text-weight-semibold has-text-dark mb-1">
+          <svg class="icon is-medium" aria-hidden="true"><use href="#svg_messages_square"></use></svg>
+          <span>Focused tutors</span>
+        </h3>
+        <svg class="diagram has-text-dark my-3 mx-6" width="320" height="160" viewBox="0 -10 320 160" role="img" aria-label="A plan of three learning objectives: the first complete, the second in progress, the third not started.">
+          <rect x="4" y="4" width="312" height="14" rx="7" fill="#fff" stroke="currentColor" stroke-width="1.5"/>
+          <rect x="4" y="4" width="130" height="14" rx="7" fill="#ffe08a" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="20" cy="56" r="11" fill="#00d1b2"/>
+          <path d="M14 56 l4 4 l8 -8" fill="none" stroke="#fff" stroke-width="2.2"/>
+          <circle cx="20" cy="96" r="11" fill="#ffe08a" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="20" cy="96" r="3.5" fill="currentColor"/>
+          <circle cx="20" cy="136" r="11" fill="#fff" stroke="currentColor" stroke-width="1.5"/>
+          <g font-family="system-ui, sans-serif" font-size="13">
+          <text x="42" y="61" font-size="16" fill="currentColor">1. Recall the key terms</text>
+          <text x="42" y="101" font-size="16" fill="currentColor">2. Explain them in your own words</text>
+          <text x="42" y="141" font-size="16" fill="#7a7a7a">3. Apply them to a new example</text>
+          </g>
+        </svg>
+        <div class="content is-medium">
+          <p>You write a <em>plan</em> for a tutor: a set of learning objectives and the questions the tutor should ask for each. Students see the plan and their progress through it as they chat.</p>
+          <p>Build one around a reading or video and assign it to the whole class. It can work as a low-stakes reading quiz with a benefit: students who skipped or skimmed the reading stand out in a quick look at the chats, while those who did it get to work with the material and check their understanding right away.</p>
+        </div>
+      </div>
+
       <div class="column is-6">
         <h3 class="icon-text is-flex is-size-4 has-text-weight-semibold has-text-dark mb-2">
           <svg class="icon is-medium" aria-hidden="true"><use href="#svg_messages_square"></use></svg>
@@ -96,30 +121,6 @@ svg.diagram { max-width: 80%; }
         </div>
       </div>
 
-      <div class="column is-6">
-        <h3 class="icon-text is-flex is-size-4 has-text-weight-semibold has-text-dark mb-2">
-          <svg class="icon is-medium" aria-hidden="true"><use href="#svg_messages_square"></use></svg>
-          <span>Focused tutors</span>
-        </h3>
-        <svg class="diagram has-text-dark my-3 mx-6" width="320" height="160" viewBox="0 -10 320 160" role="img" aria-label="A plan of three learning objectives: the first complete, the second in progress, the third not started.">
-          <rect x="4" y="4" width="312" height="14" rx="7" fill="#fff" stroke="currentColor" stroke-width="1.5"/>
-          <rect x="4" y="4" width="130" height="14" rx="7" fill="#ffe08a" stroke="currentColor" stroke-width="1.5"/>
-          <circle cx="20" cy="56" r="11" fill="#00d1b2"/>
-          <path d="M14 56 l4 4 l8 -8" fill="none" stroke="#fff" stroke-width="2.2"/>
-          <circle cx="20" cy="96" r="11" fill="#ffe08a" stroke="currentColor" stroke-width="1.5"/>
-          <circle cx="20" cy="96" r="3.5" fill="currentColor"/>
-          <circle cx="20" cy="136" r="11" fill="#fff" stroke="currentColor" stroke-width="1.5"/>
-          <g font-family="system-ui, sans-serif" font-size="13">
-          <text x="42" y="61" font-size="16" fill="currentColor">1. Recall the key terms</text>
-          <text x="42" y="101" font-size="16" fill="currentColor">2. Explain them in your own words</text>
-          <text x="42" y="141" font-size="16" fill="#7a7a7a">3. Apply them to a new example</text>
-          </g>
-        </svg>
-        <div class="content is-medium">
-          <p>You write a plan: a set of learning objectives and the questions the tutor should ask for each. Students see the plan and their progress through it as they chat.</p>
-          <p>Build one around a reading or video and assign it to the whole class. It can work as a low-stakes reading quiz with a benefit: a student who skipped the reading stands out in a quick look at the chat, while those who did it get to work with the material and check their understanding right away.</p>
-        </div>
-      </div>
     </div>
   </div>
 </section>
@@ -166,7 +167,7 @@ svg.diagram { max-width: 80%; }
 {# 5. Getting started -#}
 <section class="section">
   <div class="container">
-    <h2 class="title is-2">Getting started is light</h2>
+    <h2 class="title is-2">Getting started is simple</h2>
     <div class="columns is-variable is-8">
       <div class="column is-6">
         <h3 class="is-size-4 has-text-weight-semibold has-text-dark mb-2">Costs</h3>
@@ -178,7 +179,7 @@ svg.diagram { max-width: 80%; }
       <div class="column is-6">
         <h3 class="is-size-4 has-text-weight-semibold has-text-dark mb-2">Setup</h3>
         <div class="content is-medium">
-          <p>Inquiry tutors work right away. A simple focused tutor takes about ten minutes, and AI-assisted drafting can suggest objectives and questions for you to edit.</p>
+          <p>Inquiry tutors work right away. A simple focused tutor takes about ten minutes to set up, and AI-assisted drafting can suggest objectives and questions for you to edit.</p>
           <p>IWU instructors connect through a link in Canvas; get in touch and we’ll set it up. Everyone else signs in with Google. Students join your course with a registration link.</p>
         </div>
       </div>
@@ -203,7 +204,7 @@ svg.diagram { max-width: 80%; }
           <svg class="icon is-medium" aria-hidden="true"><use href="#svg_pencil"></use></svg>
           <span>Check writing</span>
         </h3>
-        <p class="content is-size-5">Quick, simple feedback on the mechanics and correctness of writing. Most useful for people learning a second language, or a third, or a fourth.</p>
+        <p class="content is-size-5">Quick feedback on the mechanics and correctness of writing <em>without</em> providing the fixes. Most useful for people learning a second language, or a third, or a fourth.</p>
       </div>
     </div>
   </div>
