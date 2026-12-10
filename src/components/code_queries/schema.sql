@@ -2,7 +2,17 @@
 --
 -- SPDX-License-Identifier: AGPL-3.0-only
 
+-- Code queries reference context strings, so drop the queries table before the
+-- context strings table to avoid a dangling foreign key.
 DROP TABLE IF EXISTS code_queries;
+DROP TABLE IF EXISTS context_strings;
+
+-- Context strings are recorded for deduplication of rendered prompt strings.
+CREATE TABLE context_strings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ctx_str TEXT NOT NULL UNIQUE
+);
+
 CREATE TABLE code_queries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     query_time DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
@@ -21,7 +31,6 @@ CREATE TABLE code_queries (
     FOREIGN KEY(role_id) REFERENCES roles(id),
     FOREIGN KEY(context_string_id) REFERENCES context_strings(id)
 );
-DROP INDEX IF EXISTS code_queries_by_user;
-CREATE INDEX code_queries_by_user ON code_queries(user_id);
-DROP INDEX IF EXISTS code_queries_by_role;
+CREATE INDEX code_queries_by_user_time ON code_queries(user_id, query_time);
 CREATE INDEX code_queries_by_role ON code_queries(role_id);
+CREATE INDEX code_queries_by_context_string ON code_queries(context_string_id) WHERE context_string_id IS NOT NULL;

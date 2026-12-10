@@ -22,6 +22,7 @@ from . import (
     admin,
     auth,
     classes,
+    cli,
     db,
     db_admin,
     demo,
@@ -45,6 +46,9 @@ from .component_registry import (
 )
 from .components import GenEdComponent
 from .db import get_db
+
+_REQUIRED_CONFIG = ("SECRET_KEY", "SYSTEM_API_KEY", "SYSTEM_MODEL_SHORTNAME")
+_OAUTH_PROVIDERS = ("GOOGLE", "MICROSOFT", "GITHUB")
 
 
 class MissingEnvVarError(Exception):
@@ -108,8 +112,9 @@ class GenEdAppBuilder:
         testing = self._app.debug or app_config.get("TESTING", False)
         self._init_logging(testing=testing)
 
-        # build the app's complete configuration
+        # Build and validate the app's complete configuration.
         self._config_app(app_config)
+        self._validate_config()
 
         # set up middleware to fix headers from a proxy if configured as such
         if os.environ.get("FLASK_APP_BEHIND_PROXY", "").lower() in ("yes", "true", "1"):
@@ -177,7 +182,7 @@ class GenEdAppBuilder:
             logging.getLogger('markdown_it').setLevel(logging.INFO)  # avoid noisy debug logging in markdown_it
             #import logging_tree
             #logging_tree.printout()
-            logging.debug("DEBUG logging enabled.")  # This appears to be required for the config to "stick"?
+            logging.debug("DEBUG logging enabled.")  # noqa: LOG015 - This appears to be required for the config to "stick"?
 
     def _config_app(self, app_config: dict[str, Any]) -> None:
         # alias to simplify code
@@ -204,7 +209,7 @@ class GenEdAppBuilder:
             },
             # finalize the database path now that we have an instance_path
             # may be overridden by app_config (e.g. if test_config sets DATABASE)
-            DATABASE=os.path.join(app.instance_path, app_config['DATABASE_NAME']),
+            DATABASE=Path(app.instance_path) / app_config['DATABASE_NAME'],
         )
 
         # Add vars set in .env, loaded by load_dotenv() above, to config dictionary.
@@ -213,51 +218,61 @@ class GenEdAppBuilder:
         #  - SYSTEM_API_KEY: the "system" LLM API key used in certain situations
         #  - SYSTEM_MODEL_SHORTNAME: shortname of model (in db) used for 'system' completions
         #    (see models table in db)
-        for varname in ["SECRET_KEY", "SYSTEM_API_KEY", "SYSTEM_MODEL_SHORTNAME"]:
-            try:
-                env_var = os.environ[varname]
-            except KeyError as e:
-                raise MissingEnvVarError(varname) from e
-            base_config[varname] = env_var
-
         # Optional variables:
         #  - AGE_PUBLIC_KEY: used to encrypt database backups and exports
-        varname = "AGE_PUBLIC_KEY"
-        try:
-            env_var = os.environ[varname]
-            # test the key
-            if env_var.startswith('ssh'):
-                pyrage.ssh.Recipient.from_str(env_var)
-            else:
-                pyrage.x25519.Recipient.from_str(env_var)
-            base_config[varname] = env_var
-        except pyrage.RecipientError as e:
-            raise InvalidAGEKeyError(varname) from e
-        except KeyError:
-            app.logger.warning(f"{varname} environment variable not set.")
-
-        # CLIENT_ID/CLIENT_SECRET vars are used by authlib:
-        #   https://docs.authlib.org/en/latest/client/flask.html#configuration
-        # But the application will run without them; it just won't provide login
-        # options for any providers where the keys are missing.
-        for provider in ["GOOGLE", "MICROSOFT", "GITHUB"]:
-            try:
-                client_id_key = f"{provider}_CLIENT_ID"
-                client_secret_key = f"{provider}_CLIENT_SECRET"
-                base_config[client_id_key] = os.environ[client_id_key]
-                base_config[client_secret_key] = os.environ[client_secret_key]
-            except KeyError:
-                # Just warn, but continue
-                app.logger.warning(f"{provider}_CLIENT_ID and/or {provider}_CLIENT_SECRET environment variables not set.  SSO from {provider} will not be enabled.")
+        #  - CLIENT_ID/CLIENT_SECRET: used by Authlib for SSO
+        oauth_keys = (f"{provider}_{suffix}" for provider in _OAUTH_PROVIDERS for suffix in ("CLIENT_ID", "CLIENT_SECRET"))
+        for key in (*_REQUIRED_CONFIG, "AGE_PUBLIC_KEY", *oauth_keys):
+            if key in os.environ:
+                base_config[key] = os.environ[key]
 
         # build total configuration
         total_config = base_config | app_config
 
         # ensure applications have unique secret keys if testing multiple applications with same SECRET_KEY env var
-        total_config['SECRET_KEY'] = str(total_config['APPLICATION_TITLE']) + str(total_config['SECRET_KEY'])
+        if total_config.get('SECRET_KEY'):
+            total_config['SECRET_KEY'] = str(total_config['APPLICATION_TITLE']) + str(total_config['SECRET_KEY'])
 
         # configure the application
         app.config.from_mapping(total_config)
+
+    def _validate_config(self) -> None:
+        """Validate effective settings, allowing management commands to omit server config."""
+        app = self._app
+        config = app.config
+        require_server_config = cli.requires_server_config()
+        advisory = app.logger.warning if require_server_config else app.logger.debug
+
+        for key in _REQUIRED_CONFIG:
+            if not config.get(key):
+                if require_server_config:
+                    raise MissingEnvVarError(key)
+                app.logger.debug("Required environment variable not set: %s", key)
+
+        age_key_name = "AGE_PUBLIC_KEY"
+        age_key = config.get(age_key_name)
+        if age_key is None:
+            advisory("%s environment variable not set.", age_key_name)
+        else:
+            # An explicitly empty or malformed key must not disable backup encryption.
+            try:
+                if age_key.startswith('ssh'):
+                    pyrage.ssh.Recipient.from_str(age_key)
+                else:
+                    pyrage.x25519.Recipient.from_str(age_key)
+            except pyrage.RecipientError as e:
+                raise InvalidAGEKeyError(age_key_name) from e
+
+        for provider in _OAUTH_PROVIDERS:
+            client_id_key = f"{provider}_CLIENT_ID"
+            client_secret_key = f"{provider}_CLIENT_SECRET"
+            if not (config.get(client_id_key) and config.get(client_secret_key)):
+                # OAuth registration and the login template use secret presence
+                # to tell whether the provider is enabled.
+                config.pop(client_id_key, None)
+                config.pop(client_secret_key, None)
+                advisory("%s and/or %s not configured. SSO from %s will not be enabled.",
+                         client_id_key, client_secret_key, provider)
 
     def add_component(self, component: GenEdComponent) -> None:
         # Register component identity/metadata
@@ -284,17 +299,20 @@ class GenEdAppBuilder:
         """ Check that the database contains necessary data. """
         app = self._app
 
-        # Validate that the system and default class models exist and are active.
+        # Validate that the system class model exists and is active.
+        shortname = app.config.get("SYSTEM_MODEL_SHORTNAME")
+        if not shortname:
+            # Not configured (e.g., a CLI command running without a full
+            # server environment); _validate_config handles this for servers.
+            return
+
         try:
-            for var in "SYSTEM_MODEL_SHORTNAME",:
-                shortname = app.config[var]
-                model = llm.get_model(by_shortname=shortname)
-                if not model or not model.active:
-                    raise DBMissingModelError(shortname)
+            model = llm.get_model(by_shortname=shortname)
+            if not model or not model.active:
+                raise DBMissingModelError(shortname)
         except sqlite3.OperationalError:
             # e.g., pre-migration, no 'active' column; just warn
             app.logger.warning("Error looking up default active model.  You may need to run migrations.")
-
 
     def build(self) -> Flask:
         """ Finalize the app with all registered components and return a complete Flask app. """
@@ -320,7 +338,8 @@ class GenEdAppBuilder:
 
         # run setup and checks that depend on the database (iff it is initialized)
         # must come after db.init_app(app) to ensure db is closed at end of context manager
-        if Path(app.config['DATABASE']).exists():
+        # skip when running `flask migrate`, which manages the database itself
+        if Path(app.config['DATABASE']).exists() and not migrate.running_migrate_command():
             with app.app_context():
                 db_conn = get_db()
                 try:
@@ -329,7 +348,7 @@ class GenEdAppBuilder:
                     # check any registered component data sources
                     for component in components:
                         if ds := component.data_source:
-                            db_conn.execute(f"SELECT 1 FROM {ds.table_name}")
+                            db_conn.execute(f"SELECT 1 FROM {ds.table_name}")  # noqa: S608 -- table name comes from statically registered components
                     # only rebuild views if everything checks out so far, but also accept that this might fail if the database isn't migrated
                     db_admin.rebuild_views()
                 except sqlite3.OperationalError:

@@ -16,7 +16,5 @@ CREATE TABLE language_help_queries (
     FOREIGN KEY(role_id) REFERENCES roles(id)
 );
 
-DROP INDEX IF EXISTS queries_by_user;
-CREATE INDEX language_help_queries_by_user ON language_help_queries(user_id);
-DROP INDEX IF EXISTS queries_by_role;
+CREATE INDEX language_help_queries_by_user_time ON language_help_queries(user_id, query_time);
 CREATE INDEX language_help_queries_by_role ON language_help_queries(role_id);

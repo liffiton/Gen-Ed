@@ -118,7 +118,6 @@ def gen_responses(db: sqlite3.Connection, prompt_set_id: int, model: str, reason
             response = litellm.completion(
                 model=model,
                 messages=msgs,
-                n=1,
                 reasoning_effort=reasoning_effort,
                 verbosity=verbosity,
                 allowed_openai_params=['reasoning_effort', 'verbosity'],  # shouldn't be necessary... maybe a newer LiteLLM will fix this.
@@ -214,7 +213,6 @@ def eval_sufficient(model: str, row: Row) -> dict[str, bool]:
         model=model,
         response_format={ "type": "json_object" },
         messages=msgs,
-        n=1,
         drop_params = True,  # still run if 'response_format' not accepted by the current model
     )
     text = response.choices[0].message.content

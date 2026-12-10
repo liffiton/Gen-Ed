@@ -119,6 +119,7 @@ CREATE TABLE roles (
 );
 CREATE UNIQUE INDEX  roles_user_class_unique ON roles(user_id, class_id) WHERE user_id != -1;  -- not unique for deleted users
 CREATE INDEX roles_by_class_id ON roles(class_id);
+CREATE INDEX roles_by_user_created ON roles(user_id, created);
 
 -- Store/manage demonstration links
 CREATE TABLE demo_links (
@@ -168,7 +169,6 @@ INSERT INTO llm_providers(name, endpoint) VALUES ('Google', 'https://generativel
 
 INSERT INTO models(provider_id, shortname, model, default_params, active, owner_id) VALUES
     ((SELECT id FROM llm_providers WHERE name='OpenAI'), 'GPT-5.6 Luna', 'gpt-5.6-luna', '{"reasoning_effort": "medium"}', true, NULL),
-    ((SELECT id FROM llm_providers WHERE name='OpenAI'), 'GPT-4.1 nano', 'gpt-4.1-nano', '{}', true, NULL),
     ((SELECT id FROM llm_providers WHERE name='Google'), 'Gemini 3 Flash Preview', 'gemini-3-flash-preview', '{}', true, NULL),
     ((SELECT id FROM llm_providers WHERE name='Google'), 'Gemini 3.6 Flash', 'gemini-3.6-flash', '{"reasoning_effort": "low"}', true, NULL)
 ;
