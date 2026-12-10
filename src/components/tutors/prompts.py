@@ -77,6 +77,18 @@ The topic the student wants to study is:
 The student's learning goal is:
 <learning_goal>{{ learning_goal }}</learning_goal>
 
+{% if context %}
+The student's instructor provided additional context for this class:
+<context>
+{{ context }}
+</context>
+
+Use this context to ground the study session: align terminology, examples,
+and assessment questions with it, draw on any reference documents it
+includes, and respect any guidance or terms to avoid that it specifies.
+
+{% endif %}
+
 Follow these guidelines:
 
 1. Stay focused on the selected topic and the student's learning goal.

@@ -66,7 +66,7 @@ SPDX-License-Identifier: AGPL-3.0-only
         </form>
         {% endif %}
 
-        {% if contexts is not none %}
+        {% if contexts is not none and inquiry_enabled %}
         <h2 class="is-size-4">Inquiry Chat</h2>
         {# debounce on the submit handler so that the form's actual submit fires *before* the form elements are disabled #}
         <form action="{{url_for('tutors.new_inquiry_chat')}}" method="post" x-data="{loading: false}" x-on:pageshow.window="loading = false" x-on:submit.debounce.10ms="loading = true">
@@ -107,26 +107,58 @@ SPDX-License-Identifier: AGPL-3.0-only
         </form>
         {% endif %}
 
+        {% if contexts is not none and study_guide_enabled %}
         <h2 class="is-size-4">Study Guide</h2>
-        <p>Create a study guide by entering a topic and what you want to learn.</p>
+        {# debounce on the submit handler so that the form's actual submit fires *before* the form elements are disabled #}
+        <form action="{{ url_for('tutors.new_study_guide') }}" method="post" x-data="{loading: false}" x-on:pageshow.window="loading = false" x-on:submit.debounce.10ms="loading = true">
+          <p>Enter a topic and what you want to learn. The tutor will check what you already know and build a study session around your goal.</p>
 
-        <form action="{{ url_for('tutors.new_study_guide') }}" method="post">
-          <div class="field">
-            <label class="label" for="study-topic">Topic:</label>
-            <div class="control">
-              <input class="input" type="text" name="topic" id="study-topic" required>
+          {% if contexts %}
+          <div class="field is-horizontal">
+            {% include "context_chooser.html" ignore missing %}{# learning_contexts component may not be loaded #}
+          </div>
+          {% endif %}
+
+          <div class="field is-horizontal">
+            <div class="field-label is-medium">
+              <label class="label" for="study-topic">Topic:</label>
+            </div>
+            <div class="field-body">
+              <div class="field">
+                <div class="control">
+                  <input class="input is-medium" type="text" name="topic" id="study-topic" required x-bind:disabled="loading">
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="field">
-            <label class="label" for="learning-goal">Learning Goal:</label>
-            <div class="control">
-              <textarea class="textarea" name="learning_goal" id="learning-goal" required></textarea>
+          <div class="field is-horizontal">
+            <div class="field-label is-medium">
+              <label class="label" for="learning-goal">Learning goal:</label>
+            </div>
+            <div class="field-body">
+              <div class="field">
+                <div class="control">
+                  <textarea class="textarea" name="learning_goal" id="learning-goal" rows="2" required x-bind:disabled="loading" placeholder="e.g. Be ready for Friday's quiz on recursion and trace recursive functions by hand"></textarea>
+                </div>
+              </div>
             </div>
           </div>
 
-          <button class="button is-link" type="submit">Create Study Guide</button>
+          <div class="field is-horizontal">
+            <div class="field-label is-normal"><!-- spacing --></div>
+            <div class="field-body">
+              <div class="field">
+                <div class="control">
+                  <button class="button is-link" x-bind:class="loading ? 'is-loading' : ''" type="submit">
+                    Start
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </form>
+        {% endif %}
 
       </div>
 
