@@ -107,6 +107,27 @@ SPDX-License-Identifier: AGPL-3.0-only
         </form>
         {% endif %}
 
+        <h2 class="is-size-4">Study Guide</h2>
+        <p>Create a study guide by entering a topic and what you want to learn.</p>
+
+        <form action="{{ url_for('tutors.new_study_guide') }}" method="post">
+          <div class="field">
+            <label class="label" for="study-topic">Topic:</label>
+            <div class="control">
+              <input class="input" type="text" name="topic" id="study-topic" required>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="label" for="learning-goal">Learning Goal:</label>
+            <div class="control">
+              <textarea class="textarea" name="learning_goal" id="learning-goal" required></textarea>
+            </div>
+          </div>
+
+          <button class="button is-link" type="submit">Create Study Guide</button>
+        </form>
+
       </div>
 
     </section>

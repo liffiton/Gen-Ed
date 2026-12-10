@@ -38,7 +38,11 @@ from gened.db import get_db
 from gened.llm import LLM, ChatMessage, with_llm
 
 from . import prompts
-from .chat_helpers import create_guided_chat, create_inquiry_chat
+from .chat_helpers import (
+    create_guided_chat,
+    create_inquiry_chat,
+    create_study_guide_chat,
+)
 from .data import chats_data_source, guided_tutor_config_table
 from .data_types import ChatData, GuidedAnalysis, Usage
 
@@ -164,6 +168,28 @@ def new_guided_chat(llm: LLM) -> Response:
 
     return redirect(url_for("tutors.chat_interface", chat_id=chat.id))
 
+@bp.route("/new/study-guide", methods=["POST"])
+@route_requires(Access.CLASS_ENABLED)
+@with_llm(spend_token=True)
+def new_study_guide(llm: LLM) -> Response:
+    topic = request.form.get("topic", "").strip()
+    learning_goal = request.form.get("learning_goal", "").strip()
+
+    if not topic or not learning_goal:
+        flash("Please provide both a topic and a learning goal.", "danger")
+        return make_response(render_template("error.html"), 400)
+
+    chat = create_study_guide_chat(topic, learning_goal)
+
+    try:
+        run_chat_round(llm, chat)
+    except RuntimeError as e:
+        current_app.logger.error(f"Error generating study guide: {e}")
+        erase_chat(chat)
+        flash(str(e), "danger")
+        return make_response(render_template("error.html"), 502)
+
+    return redirect(url_for("tutors.chat_interface", chat_id=chat.id))
 
 @bp.route("/<int:chat_id>")
 def chat_interface(chat_id: int) -> str | Response:
