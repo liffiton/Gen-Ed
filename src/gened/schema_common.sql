@@ -169,8 +169,9 @@ INSERT INTO llm_providers(name, endpoint) VALUES ('Google', 'https://generativel
 
 INSERT INTO models(provider_id, shortname, model, default_params, active, owner_id) VALUES
     ((SELECT id FROM llm_providers WHERE name='OpenAI'), 'GPT-5.6 Luna', 'gpt-5.6-luna', '{"reasoning_effort": "medium"}', true, NULL),
-    ((SELECT id FROM llm_providers WHERE name='Google'), 'Gemini 3 Flash Preview', 'gemini-3-flash-preview', '{}', true, NULL),
-    ((SELECT id FROM llm_providers WHERE name='Google'), 'Gemini 3.6 Flash', 'gemini-3.6-flash', '{"reasoning_effort": "low"}', true, NULL)
+    ((SELECT id FROM llm_providers WHERE name='OpenAI'), 'GPT-6.2 Sol', 'gpt-6.2-sol', '{"reasoning_effort": "low"}', true, NULL),
+    ((SELECT id FROM llm_providers WHERE name='Google'), 'Gemini 3.6 Flash', 'gemini-3.6-flash', '{"reasoning_effort": "low"}', true, NULL),
+    ((SELECT id FROM llm_providers WHERE name='Google'), 'Gemini 4 Hydrogen', 'gemini-4-hydrogen', '{"reasoning_effort": "low"}', true, NULL)
 ;
 
 
