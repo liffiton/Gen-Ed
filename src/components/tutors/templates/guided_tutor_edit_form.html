@@ -17,6 +17,7 @@ SPDX-License-Identifier: AGPL-3.0-only
       Alpine.data('tutor_editor', () => ({
         tutor: null,
         loading: null,
+        submitting: false,
 
         // Modal state for editing lists of items
         editItems: null,
@@ -30,6 +31,9 @@ SPDX-License-Identifier: AGPL-3.0-only
         },
         reset_form() {
           this.tutor = structuredClone(orig_tutor);
+        },
+        isDirty() {
+          return JSON.stringify(this.tutor) !== JSON.stringify(orig_tutor);
         },
 
         render(markdown) {
@@ -149,7 +153,9 @@ SPDX-License-Identifier: AGPL-3.0-only
       <h1 class="title">Create a focused tutor for guided chats in class '{{ auth.cur_class.class_name }}'</h1>
       {% set form_save_action = url_for(".create_item") %}
     {% endif %}
-    <form x-ref="tutor_form" class="wide-labels" method="post" enctype="multipart/form-data">
+    <form x-ref="tutor_form" class="wide-labels" method="post" enctype="multipart/form-data"
+          @submit="submitting = true"
+          @beforeunload.window="if (!submitting && isDirty()) $event.preventDefault()">
 
       {% if item.row_id %}
         {# We're editing an existing tutor; pass that back in any updated so the cache is used. #}
