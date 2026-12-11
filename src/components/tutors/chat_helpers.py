@@ -59,7 +59,6 @@ def create_inquiry_chat(topic: str, context: ContextConfig | None, *, skip_db: b
 
     return chat
 
-
 def create_study_guide_chat(
     topic: str,
     learning_goal: str,
@@ -69,8 +68,11 @@ def create_study_guide_chat(
 ) -> ChatData:
     auth = get_auth()
 
-    context_name = context.name if context else None
-    context_string = context.prompt_str() if context else None
+    context_name = None
+    context_string = None
+    if context:
+        context_name = context.name
+        context_string = context.prompt_str()
 
     tikz_enabled = 'tikz_experiment' in auth.class_experiments
     sys_prompt = prompts.study_guide_sys_msg_tpl.render(
@@ -80,13 +82,12 @@ def create_study_guide_chat(
         tikz_enabled=tikz_enabled,
     )
 
-    chat = _create_chat(topic, context_name, sys_prompt, "study_guide")
+    chat = _create_chat(topic, context_name=context_name, sys_prompt=sys_prompt, mode="inquiry")
 
     if not skip_db:
         chat = _save_chat(chat)
 
     return chat
-
 
 def _create_chat(topic: str, context_name: str | None, sys_prompt: str, mode: ChatMode) -> ChatData:
     auth = get_auth()

@@ -96,23 +96,17 @@ def new_chat_form(class_id: int | None = None) -> Response | str:
         #   current date anywhere on earth (using UTC+12) is at or after the saved date
         tutors = guided_tutor_config_table.get_items(available_only=True)
 
+    study_guide_contexts = contexts
+
     # check if each feature is enabled
-    # (contexts are shared by the inquiry and study guide forms, so each form checks its own flag)
-    inquiry_enabled = check_access(RequireComponent("tutors", "inquiry"))
-    study_guide_enabled = check_access(RequireComponent("tutors", "study_guide"))
+    if not check_access(RequireComponent("tutors", "inquiry")):
+        contexts = None  # don't display the form
     if not check_access(RequireComponent("tutors", "guided")):
         tutors = None  # don't display the form
 
     recent_chats = chats_data_source.get_user_data(limit=10)
 
-    return render_template(
-        "tutor_new_form.html",
-        contexts=contexts,
-        tutors=tutors,
-        inquiry_enabled=inquiry_enabled,
-        study_guide_enabled=study_guide_enabled,
-        recent_chats=recent_chats,
-    )
+    return render_template("tutor_new_form.html", contexts=contexts, tutors=tutors, recent_chats=recent_chats, study_guide_contexts=study_guide_contexts)
 
 
 @bp.route("/new/inquiry", methods=["POST"])
@@ -178,20 +172,20 @@ def new_guided_chat(llm: LLM) -> Response:
 
     return redirect(url_for("tutors.chat_interface", chat_id=chat.id))
 
-
 @bp.route("/new/study-guide", methods=["POST"])
-@route_requires(Access.CLASS_ENABLED, RequireComponent("tutors", feature="study_guide"))
+@route_requires(Access.CLASS_ENABLED)
 @with_llm(spend_token=True)
 def new_study_guide(llm: LLM) -> Response:
     topic = request.form.get("topic", "").strip()
     learning_goal = request.form.get("learning_goal", "").strip()
-    context: ContextConfig | None = None
 
     if not topic or not learning_goal:
         flash("Please provide both a topic and a learning goal.", "danger")
         return make_response(render_template("error.html"), 400)
 
-    if context_name := request.form.get('context'):
+    context = None
+    context_name = request.form.get("context")
+    if context_name:
         context = contexts_config_table.get_item_by_name(context_name)
         if context is None:
             flash(f"Context not found: {context_name}", "danger")
@@ -208,7 +202,6 @@ def new_study_guide(llm: LLM) -> Response:
         return make_response(render_template("error.html"), 502)
 
     return redirect(url_for("tutors.chat_interface", chat_id=chat.id))
-
 
 @bp.route("/<int:chat_id>")
 def chat_interface(chat_id: int) -> str | Response:

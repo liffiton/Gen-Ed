@@ -10,7 +10,7 @@ from werkzeug.datastructures import ImmutableMultiDict
 from gened.class_config.types import ConfigItem
 from gened.llm import ChatMessage
 
-ChatMode: TypeAlias = Literal["inquiry", "guided", "study_guide"]
+ChatMode: TypeAlias = Literal["inquiry", "guided"]
 ObjectiveStatus: TypeAlias = Literal["not started", "moved on", "in progress", "completed"]
 
 
