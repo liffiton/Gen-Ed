@@ -103,6 +103,8 @@ def new_chat_form(class_id: int | None = None) -> Response | str:
         contexts = None  # don't display the form
     if not check_access(RequireComponent("tutors", "guided")):
         tutors = None  # don't display the form
+    if not check_access(RequireComponent("tutors", "study_guide")):
+        study_guide_contexts = None  # don't display the form
 
     recent_chats = chats_data_source.get_user_data(limit=10)
 
@@ -173,7 +175,7 @@ def new_guided_chat(llm: LLM) -> Response:
     return redirect(url_for("tutors.chat_interface", chat_id=chat.id))
 
 @bp.route("/new/study-guide", methods=["POST"])
-@route_requires(Access.CLASS_ENABLED)
+@route_requires(Access.CLASS_ENABLED, RequireComponent("tutors", feature="study_guide"))
 @with_llm(spend_token=True)
 def new_study_guide(llm: LLM) -> Response:
     topic = request.form.get("topic", "").strip()

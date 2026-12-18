@@ -107,6 +107,7 @@ SPDX-License-Identifier: AGPL-3.0-only
         </form>
         {% endif %}
 
+        {% if study_guide_contexts is not none %}
         <h2 class="is-size-4">Study Guide</h2>
         <p>Create a study guide by entering a topic and what you want to learn.</p>
 
@@ -135,6 +136,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
           <button class="button is-link" x-bind:class="loading ? 'is-loading' : ''" type="submit">Create Study Guide</button>
         </form>
+        {% endif %}
 
       </div>
 

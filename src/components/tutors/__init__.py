@@ -29,6 +29,7 @@ gened_component = GenEdComponent(
     features=[
         ComponentFeature(name="inquiry", display_name="Inquiry Chats", description="Students can initiate Inquiry Chats about any topic of question of interest to them."),
         ComponentFeature(name="guided", display_name="Focused Tutors", description="Instructors can design Focused Tutors for students with pre-defined learning objectives and assessment questions (e.g., to be used as reinforcement and/or low-stakes assessments following a reading or video)."),
+        ComponentFeature(name="study_guide", display_name="Study Guides", description="Students can enter a topic and a learning goal, and the tutor guides them through a personalized study session."),
     ],
 )
 
