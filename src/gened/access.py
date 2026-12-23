@@ -28,7 +28,7 @@ from .auth import get_auth
 
 class Access(Enum):
     LOGIN = auto()          # User is logged in
-    CLASS_ENABLED = auto()  # User's current class is enabled (or there is no current class)
+    CLASS_ENABLED = auto()  # User's current class is enabled, or they are an instructor in it or an admin (or there is no current class)
     INSTRUCTOR = auto()     # User has an instructor role in the current class
     ADMIN = auto()          # User is an admin
     TESTER = auto()         # User is a tester
@@ -55,7 +55,7 @@ def check_one_access_control(control: AccessControl) -> bool:  # noqa: PLR0911 -
         case Access.LOGIN:
             return auth.user is not None
         case Access.CLASS_ENABLED:
-            return auth.cur_class is None or auth.cur_class.class_enabled  # no current class also okay
+            return auth.can_use_cur_class
         case Access.INSTRUCTOR:
             return auth.cur_class is not None and auth.cur_class.role == "instructor"
         case Access.ADMIN:
@@ -119,7 +119,7 @@ def _handle_route_check_failure(control_type: AccessControl) -> Response:
             flash("Access denied.  You do not have permission to perform this action.", "warning")
             return make_response(render_template("error.html"), 403)
         case Access.CLASS_ENABLED:
-            # error 403 Forbidden with a specific error message if there is an active class but it is not enabled.
+            # error 403 Forbidden with a specific error message if the current class is not enabled (and the user is not an instructor or admin).
             flash("The current class is archived or disabled.  New requests cannot be made.", "warning")
             return make_response(render_template("error.html"), 403)
         case RequireExperiment() | RequireComponent():

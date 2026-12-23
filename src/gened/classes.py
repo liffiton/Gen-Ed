@@ -33,7 +33,7 @@ from .auth import get_auth, set_session_auth_class, set_session_auth_user
 from .class_config.access_links import AccessLink, v2_check_hash, v2_generate_new_key
 from .component_registry import get_navbar_components
 from .db import get_db
-from .llm import LLM, with_llm
+from .llm import LLM, ErrorResponse, with_llm
 from .redir import safe_redirect_next
 
 bp = Blueprint('classes', __name__, template_folder='templates')
@@ -41,8 +41,16 @@ bp = Blueprint('classes', __name__, template_folder='templates')
 
 @bp.route("/home")
 @login_required
+def class_home() -> Response | str | ErrorResponse:
+    if not get_auth().can_use_cur_class:
+        # Archived class: no LLM access and no usable tools, but the page should still load.
+        return render_template("class_home.html", llm=None, components=[])
+
+    return _class_home_with_tools()  # type: ignore [call-arg]  # llm is provided by @with_llm
+
+
 @with_llm(spend_token=False)  # get information on the selected LLM, tokens remaining
-def class_home(llm: LLM) -> Response | str:
+def _class_home_with_tools(llm: LLM) -> Response | str:
     components = get_navbar_components()
 
     if len(components) == 1 and (endpoint := components[0].main_endpoint) is not None:

@@ -77,6 +77,19 @@ class AuthData:
     def is_tester(self) -> bool:
         return bool(self.user and self.user.is_tester)
 
+    @property
+    def can_use_cur_class(self) -> bool:
+        """ Whether the user can make new requests (use LLMs) in their current class.
+            Archived/disabled classes are only usable by their instructors and admins.
+            Having no current class is also okay.
+        """
+        return (
+            self.cur_class is None
+            or self.cur_class.class_enabled
+            or self.cur_class.role == 'instructor'
+            or self.is_admin
+        )
+
 
 def _invalidate_g_auth() -> None:
     """ Ensure no auth data is cached in the g object.

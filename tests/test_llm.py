@@ -62,12 +62,9 @@ def test_get_llm_class_success(app: Flask, mock_auth: MagicMock, class_id: int, 
 
 def test_get_llm_class_disabled(app: Flask, mock_auth: MagicMock) -> None:
     with app.app_context():
-        db = get_db()
-        db.execute("UPDATE classes SET enabled=0 WHERE id=1")
-        db.commit()
-
         mock_auth.user_id = 21
         mock_auth.cur_class.class_id = 1
+        mock_auth.can_use_cur_class = False
 
         with pytest.raises(ClassDisabledError):
             get_llm(use_system_key=False, spend_token=False)
@@ -172,8 +169,14 @@ def test_route_app(app: Flask) -> Flask:
     return app
 
 
-def test_decorator_class_disabled(test_route_app: Flask, client: AppClient) -> None:
-    client.login('testuser', 'testpassword')
+@pytest.mark.parametrize(("username", "password", "allowed"), [
+    ('testinstructor', 'testinstructorpassword', False),  # only a student in class 2
+    ('testuser', 'testpassword', True),  # instructor in class 2
+    ('testadmin', 'testadminpassword', True),  # student role in class 2, but an admin
+])
+def test_class_disabled(test_route_app: Flask, client: AppClient, username: str, password: str, allowed: bool) -> None:
+    """ In an archived class, only instructors and admins can make requests. """
+    client.login(username, password)
     client.get('/classes/switch/2')
 
     with test_route_app.app_context():
@@ -181,9 +184,31 @@ def test_decorator_class_disabled(test_route_app: Flask, client: AppClient) -> N
         db.execute("UPDATE classes SET enabled=0 WHERE id=2")
         db.commit()
 
+    # with_llm() check
     response = client.get('/test/llm_decorator')
-    assert response.status_code == 400
-    assert "archived or disabled" in response.text
+    assert response.status_code == (200 if allowed else 400)
+    assert ("archived or disabled" in response.text) == (not allowed)
+
+    # Access.CLASS_ENABLED route check
+    response = client.get('/help/')
+    assert response.status_code == (200 if allowed else 403)
+    assert ("archived or disabled" in response.text) == (not allowed)
+
+    # archived notice is shown to everyone, with text depending on their access
+    response = client.get('/profile/')
+    assert response.status_code == 200
+    assert "This class is archived." in response.text
+    assert ("Students cannot make new requests." in response.text) == allowed
+    assert ("You can still view your past work" in response.text) == (not allowed)
+
+    # class home page loads for everyone, but only offers tools to those who can use them
+    response = client.get('/classes/home')
+    assert response.status_code == 200
+    assert ("Select a tool below" in response.text) == allowed
+    assert ("View your past work" in response.text) == (not allowed)
+
+    # past work is still accessible
+    assert client.get('/profile/data/').status_code == 200
 
 def test_decorator_no_key(test_route_app: Flask, client: AppClient) -> None:
     # Login as a student in class 2 (testadmin/testadminpassword)

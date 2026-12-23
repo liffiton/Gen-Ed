@@ -180,7 +180,7 @@ def chat_interface(chat_id: int) -> str | Response:
     assert auth.user
     is_owner = auth.user.id == chat_data.user_id
     is_current_class = auth.cur_class is not None and auth.cur_class.class_id == chat_data.class_id
-    show_message_input = is_owner and is_current_class
+    show_message_input = is_owner and is_current_class and check_access(Access.CLASS_ENABLED)
 
     return render_template("tutor_view.html", chat=chat_data, recent_chats=recent_chats, msg_input=show_message_input)
 

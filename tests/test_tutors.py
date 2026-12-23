@@ -155,6 +155,31 @@ def test_read_chat_from_database(client: AppClient) -> None:
     assert 'assistant_msg_1' in response.text
 
 
+@pytest.mark.parametrize(("username", "password", "user_id", "role_id", "class_enabled", "input_shown"), [
+    ('testinstructor', 'testinstructorpassword', 13, 6, 1, True),  # only a student in class 2
+    ('testinstructor', 'testinstructorpassword', 13, 6, 0, False),
+    ('testuser', 'testpassword', 11, 4, 0, True),  # instructor in class 2
+])
+def test_chat_input_visibility(
+    app: Flask, client: AppClient, username: str, password: str,
+    user_id: int, role_id: int, class_enabled: int, input_shown: bool,
+) -> None:
+    """The message input is hidden from students (but not instructors) in archived classes."""
+    with app.app_context():
+        db = get_db()
+        db.execute("UPDATE chats SET user_id=?, role_id=? WHERE id=1", [user_id, role_id])
+        db.execute("UPDATE classes SET enabled=? WHERE id=2", [class_enabled])
+        db.commit()
+
+    client.login(username, password)
+    client.get('/classes/switch/2')
+
+    response = client.get('/tutor/1')
+    assert response.status_code == 200
+    assert 'user_msg_1' in response.text  # existing messages are always visible
+    assert ('<textarea' in response.text) == input_shown
+
+
 def test_read_chat_with_analysis_from_database(app: Flask, client: AppClient) -> None:
     """Test reading chat with analysis data from database."""
     # Insert a chat with analysis data

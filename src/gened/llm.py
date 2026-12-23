@@ -154,9 +154,11 @@ def get_llm(*, use_system_key: bool, spend_token: bool) -> LLM:
 
     # Get class data, if there is an active class
     if auth.cur_class is not None:
+        if not auth.can_use_cur_class:
+            raise ClassDisabledError
+
         class_row = db.execute("""
             SELECT
-                classes.enabled,
                 COALESCE(consumers.llm_api_key, classes_user.llm_api_key) AS llm_api_key,
                 COALESCE(consumers.model_id, classes_user.model_id) AS model_id,
                 classes_user.creator_user_id
@@ -169,9 +171,6 @@ def get_llm(*, use_system_key: bool, spend_token: bool) -> LLM:
               ON classes.id = classes_user.class_id
             WHERE classes.id = ?
         """, [auth.cur_class.class_id]).fetchone()
-
-        if not class_row['enabled']:
-            raise ClassDisabledError
 
         if class_row['llm_api_key']:
             model = get_model(by_id=class_row['model_id'])
