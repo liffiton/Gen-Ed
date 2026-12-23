@@ -262,7 +262,7 @@ def save_llm_config() -> Response:
     return safe_redirect(request.referrer, default_endpoint="profile.main")
 
 
-@bp.route("/test_llm")
+@bp.route("/test_llm", methods=["POST"])
 @with_llm(spend_token=False)
 def test_llm(llm: LLM) -> str:
     response, response_txt = asyncio.run(llm.get_completion(prompt="Please write 'OK'"))
