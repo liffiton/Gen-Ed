@@ -35,7 +35,7 @@ SPDX-License-Identifier: AGPL-3.0-only
       <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 1em;">
         <form method="post" action="{{ url_for('.prune_users') }}" x-data="{ confirm_delete: '' }">
           {% for candidate in candidates.data -%}
-            {%- if not candidate.whitelisted -%}
+            {%- if not candidate['whitelist?'] -%}
               <input type="hidden" name="user_ids" value="{{ candidate.id }}">
             {%- endif -%}
           {%- endfor %}
