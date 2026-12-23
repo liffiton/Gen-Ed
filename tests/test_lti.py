@@ -11,6 +11,7 @@ from flask import Flask, url_for
 from oauthlib import oauth1
 
 from gened.db import get_db
+from gened.lti import reload_consumers
 from tests.conftest import AppClient
 
 CLASS = {
@@ -86,6 +87,22 @@ def test_lti_auth_failure(client: AppClient, consumer_key: str, consumer_secret:
     uri, headers, body = lti.generate_launch_request("Instructor")
     result = client.post(uri, headers=headers, data=body)
     assert result.text == "There was an LTI communication error"
+
+
+@pytest.mark.parametrize('stored_secret', ['', None])
+def test_lti_blank_secret_rejected(app: Flask, client: AppClient, stored_secret: str | None) -> None:
+    """ A consumer with a blank secret must not accept launches signed with an empty secret. """
+    with app.app_context():
+        db = get_db()
+        db.execute("UPDATE consumers SET lti_secret=? WHERE lti_consumer='consumer.domain'", [stored_secret])
+        db.commit()
+        reload_consumers()
+
+    lti = LTIConsumer('consumer.domain', '')
+    uri, headers, body = lti.generate_launch_request("Instructor")
+    result = client.post(uri, headers=headers, data=body)
+    assert result.text == "There was an LTI communication error"
+    assert client.get('/profile/').status_code == 302  # not logged in
 
 
 @pytest.mark.parametrize(('role', 'internal_role'), [

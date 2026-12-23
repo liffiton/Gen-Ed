@@ -52,7 +52,9 @@ class LTILaunchData:
 
 def reload_consumers() -> None:
     db = get_db()
-    consumer_rows = db.execute("SELECT * FROM consumers").fetchall()
+    # Skip consumers with a blank secret: pylti would accept launches signed with
+    # an empty secret, which anyone could forge.
+    consumer_rows = db.execute("SELECT * FROM consumers WHERE lti_secret != ''").fetchall()  # also excludes NULL
     consumer_dict = {
         row['lti_consumer']: {"secret": row['lti_secret']} for row in consumer_rows
     }
