@@ -34,8 +34,9 @@ case "$1" in
         flask migrate --auto || die "Migration failed; not starting server."
         # launch server
         echo "Starting server..."
-        # trusting any IP as a proxy ("*") is acceptable *if* running in a container and publishing the port to localhost only
-        exec waitress-serve --listen 0.0.0.0:8080 --trusted-proxy "*" --trusted-proxy-headers "x-forwarded-proto x-forwarded-host" --threads $THREADS --connection-limit $CONNECTION_LIMIT --call "${FLASK_APP}:create_app"
+        # Waitress deletes X-Forwarded-* headers by default.  Keep them, so the app can use
+        # them if FLASK_APP_BEHIND_PROXY is set (see "Reverse Proxy" in CONTAINER.md).
+        exec waitress-serve --listen 0.0.0.0:8080 --no-clear-untrusted-proxy-headers --threads $THREADS --connection-limit $CONNECTION_LIMIT --call "${FLASK_APP}:create_app"
         ;;
     flask)
         # manual "flask cmd"; most need a database

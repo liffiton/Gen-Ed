@@ -63,7 +63,7 @@ Other flask commands can be executed in a similar way.  See `README.md` and the 
 
 Quadlets are the recommended way to manage Podman containers with systemd. These instructions create a rootless user-level service.
 
-> You'll also want a reverse proxy (Caddy, Traefik, etc.) handling HTTPS and forwarding to `127.0.0.1:8080`. If you do, set `FLASK_APP_BEHIND_PROXY=1` in `.env` so forwarded headers are respected.
+> You'll also want a reverse proxy to handle HTTPS. See [Reverse Proxy](#reverse-proxy) below.
 
 ### Create the Unit File
 
@@ -175,3 +175,32 @@ The entrypoint creates a `.initialized` file in the instance directory once the 
 ```bash
 touch ./instance/.initialized
 ```
+
+## Reverse Proxy
+
+In production, run a reverse proxy (Caddy, Traefik, etc.) on the same machine to handle HTTPS and forward requests to `http://127.0.0.1:8080`. Then set this in `.env` and restart the application:
+
+```
+FLASK_APP_BEHIND_PROXY=1
+```
+
+**Why this is needed:** The proxy connects to the application over plain HTTP, so the application can't see on its own that the user is visiting, for example, `https://codehelp.example.com`. The proxy passes that information along in `X-Forwarded-*` headers, and this setting tells the application to use them. Without it, the application generates `http://` links, and logins through Google, Microsoft, or GitHub can fail.
+
+**When it is safe:** Anyone can put false values in these headers, so the application must only receive requests that came through your proxy. The `127.0.0.1:` prefix in `PublishPort` ensures this by blocking connections from other machines. If you aren't using a proxy, leave the setting out.
+
+The setting assumes exactly one proxy. If requests pass through more than one (e.g., a CDN and then your own proxy), the application may see the wrong address or scheme.
+
+### Configure the Proxy
+
+The proxy must send the original hostname, scheme (`https`), and client address to the application. Caddy, lighttpd, and Traefik do this by default. nginx does not, so add these lines next to its `proxy_pass` directive:
+
+```nginx
+proxy_set_header Host              $host;
+proxy_set_header X-Forwarded-Host  $host;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-For   $remote_addr;
+```
+
+### Check the Setup
+
+As an instructor in any class, open its **Configure Class** page. The **Access/Join Link** shown there should start with `https://` and your site's hostname. If it starts with `http://`, check that `FLASK_APP_BEHIND_PROXY` is set and that the proxy sends `X-Forwarded-Proto`. If the hostname is wrong, check the proxy's `Host` and `X-Forwarded-Host` headers.
