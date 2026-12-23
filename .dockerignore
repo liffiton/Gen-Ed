@@ -10,9 +10,9 @@ instance/
 
 .*_cache/
 
-__pycache__/
-*.py[cod]
-*$py.class
+**/__pycache__/
+**/*.py[cod]
+**/*$py.class
 
 venv/
 
@@ -23,6 +23,6 @@ dist/
 
 .coverage
 
-*.egg-info/
+**/*.egg-info/
 
 .aider*
