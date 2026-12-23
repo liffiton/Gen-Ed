@@ -40,8 +40,8 @@ imported as `pylti1p3`.
 - It handles the security-critical parts (OIDC login, token validation, deep-link signing), is
   MIT-licensed, has several maintainers, and includes Flask support.
 - Fallback if it proves unsuitable: build on Authlib and `joserfc`.
-- We supply DB-backed registration config (a `ToolConfAbstract` implementation) and launch storage
-  (Decision 4). The library supports both, and lets us accept any deployment (Decision 6).
+- We supply DB-backed registration config (a `ToolConfAbstract` implementation) and cookie-based launch
+  state (Decision 4). The library also lets us accept any deployment (Decision 6).
 - It ships type information (`py.typed`), but its Flask classes are partly untyped, so `mypy` may need
   a few targeted ignores.
 - Override these library defaults:
@@ -49,6 +49,8 @@ imported as `pylti1p3`.
     all Canvas-hosted schools share one issuer.
   - Pass in a `requests` session that sets a timeout. The library fetches LMS keys without one, so a
     stalled LMS could tie up a server process.
+  - Require `exp` and `iat` in launch tokens (`set_jwt_verify_options()`, keeping `verify_aud` off, as the
+    library checks the audience itself). By default, a token without `exp` is accepted.
 
 ### Decision 2: One `lti_registrations` table, evolved from `consumers`
 
@@ -62,39 +64,44 @@ may have several.
 -- neither (before a new school has connected its LMS).
 CREATE TABLE lti_registrations (
     id                    INTEGER PRIMARY KEY AUTOINCREMENT,  -- never reused: it is part of users' ext_ids
-    name                  TEXT NOT NULL,  -- label shown in the admin UI
+    name                  TEXT NOT NULL UNIQUE,  -- label shown in the admin UI
     llm_api_key           TEXT,
     model_id              INTEGER NOT NULL,
     created               DATETIME DEFAULT CURRENT_TIMESTAMP,
 
-    -- LTI 1.3: all set or all NULL (except the token URL and LMS name, which are optional)
+    -- LTI 1.3 connection: the first four are required, and are all set or all NULL
     lti13_issuer          TEXT,
     lti13_client_id       TEXT,
     lti13_auth_login_url  TEXT,
-    lti13_key_set_url     TEXT,
-    lti13_auth_token_url  TEXT,  -- not used yet; for LMS services (grades, rosters)
-    lti13_lms_name        TEXT,  -- as reported by the LMS during setup; for display only
+    lti13_key_set_url     TEXT
+        CONSTRAINT lti13_all_or_none CHECK (
+            (lti13_issuer IS NULL AND lti13_client_id IS NULL
+             AND lti13_auth_login_url IS NULL AND lti13_key_set_url IS NULL)
+            OR
+            (lti13_issuer IS NOT NULL AND lti13_client_id IS NOT NULL
+             AND lti13_auth_login_url IS NOT NULL AND lti13_key_set_url IS NOT NULL
+             AND '' NOT IN (lti13_issuer, lti13_client_id, lti13_auth_login_url, lti13_key_set_url))
+        ),
+    lti13_auth_token_url  TEXT,  -- optional; not used yet; for LMS services (grades, rosters)
+    lti13_lms_name        TEXT,  -- optional; as reported by the LMS during setup; for display only
 
     -- One-time setup link for LTI 1.3 (Dynamic Registration): both set or both NULL
-    setup_token           TEXT UNIQUE,
-    setup_expires         DATETIME,
+    setup_token           TEXT,
+    setup_expires         DATETIME
+        CONSTRAINT setup_both_or_neither CHECK ((setup_token IS NULL) = (setup_expires IS NULL)),
 
-    -- LTI 1.1 (deprecated; to be dropped)
-    lti11_key             TEXT UNIQUE,
-    lti11_secret          TEXT,
+    -- LTI 1.1 (deprecated; to be dropped).  A key without a secret can't launch, but still identifies users.
+    lti11_key             TEXT,
+    lti11_secret          TEXT
+        CONSTRAINT lti11_secret_needs_key CHECK (
+            lti11_secret IS NULL OR (lti11_secret != '' AND lti11_key IS NOT NULL)
+        ),
 
-    FOREIGN KEY(model_id) REFERENCES models(id),
-    UNIQUE (lti13_issuer, lti13_client_id),
-    -- 1.3 credentials are complete or absent
-    CHECK (
-        (lti13_issuer IS NULL) = (lti13_client_id IS NULL)
-        AND (lti13_issuer IS NULL) = (lti13_auth_login_url IS NULL)
-        AND (lti13_issuer IS NULL) = (lti13_key_set_url IS NULL)
-    ),
-    CHECK ((setup_token IS NULL) = (setup_expires IS NULL)),
-    -- a 1.1 secret requires a key
-    CHECK (lti11_secret IS NULL OR lti11_key IS NOT NULL)
+    FOREIGN KEY(model_id) REFERENCES models(id)
 );
+CREATE UNIQUE INDEX lti_registrations_by_lti13 ON lti_registrations(lti13_issuer, lti13_client_id);
+CREATE UNIQUE INDEX lti_registrations_by_setup_token ON lti_registrations(setup_token);
+CREATE UNIQUE INDEX lti_registrations_by_lti11_key ON lti_registrations(lti11_key);
 ```
 
 - A row with no credentials is valid: the admin creates it, with its LLM key and model, before the
@@ -107,6 +114,15 @@ CREATE TABLE lti_registrations (
 - **Why:** queries keep one join and one path throughout, both launch versions find the same class
   without special code, and dropping the `lti11_` columns leaves close to the schema we would have
   designed from scratch.
+- **Why not separate tables for 1.1 credentials, 1.3 credentials, and setup links?** They would replace
+  the `CHECK`s with `NOT NULL` columns, but need more joins and multi-table saves. Security is about the
+  same either way. Column prefixes, named constraints, and the dataclass below give most of the clarity.
+- **Read rows through one frozen dataclass,** `LTIRegistration`, with the 1.3 fields grouped as
+  `lti13: LTI13Credentials | None`. Code then asks whether `lti13` is `None` instead of testing columns,
+  and `mypy` checks it. Billing and filter queries keep selecting just the columns they need.
+- **No table rebuilds.** The uniqueness rules are separate indexes and the `CHECK`s are attached to columns
+  so that SQLite's `RENAME`, `ADD COLUMN`, and `DROP COLUMN` are enough, both now and when 1.1 is removed.
+  This keeps row IDs and the `AUTOINCREMENT` counter intact.
 - **[verify]** Canvas sends the same context ID in 1.1 and 1.3. Its source uses the same function for
   both (April 2026). The mixed-course handling depends on this.
 - **Each client ID is its own registration, with its own LLM API key and model.** A school can use one
@@ -154,29 +170,38 @@ it equals the 1.1 `user_id`. Canvas's docs describe the claim only for migrated 
 gets a second account. We don't match by email, because anyone able to set an arbitrary email in the
 LMS could take over another account in the class, including an instructor's.
 
-### Decision 4: Launch state is stored server-side, with its own cookie
+### Decision 4: Launch state is kept in signed values, not in the database
 
-A 1.3 launch takes two requests, and the second is a POST from another site.
+A 1.3 launch takes two requests, and the second is a POST from another site. State is signed with
+`itsdangerous` (already installed with Flask) using the app's `SECRET_KEY`, with a different salt for each
+use, so no table or cleanup is needed.
 
-- A new **`lti_launches`** table, `(key, value, expires)`, backs our implementation of the library's
-  `LaunchDataStorage`, which is a key/value store with expiry. Expired rows are purged at each login.
-- **Nonces work once.** The library only checks that a nonce exists, so our `check_value()` must
-  delete it atomically as it checks.
-- **Store no launch tokens.** By default, the library saves each validated token, including name and
-  email, for 24 hours. We pass it our own `FlaskSessionService` subclass in which `save_launch_data()`
-  and `set_state_valid()` do nothing, so an ordinary launch stores only its nonce, for 10 minutes.
-- **Picker launches also store one small record,** for 1 hour, under a random launch ID: our user,
-  class, and registration IDs, plus the deployment ID, return URL, and `data` value (if any). It is
-  written after the user and class are known, and deleted when used.
-- The library's short-lived **`SameSite=None; Secure; HttpOnly; Partitioned`** state cookie ties the
-  launch to the browser, and is used for nothing else. Return `None` from
-  `get_session_cookie_name()` so that the library doesn't set a second, session ID cookie.
+- **Launch cookie:** `/lti/login` sets one signed cookie per launch, named for its `state` and holding the
+  `state` and nonce. It is **`SameSite=None; Secure; HttpOnly; Partitioned`** and used for nothing else.
+  `/lti/launch` requires both values to match, which ties the token to the browser that started the login.
+  - The server enforces a 5-minute limit from the signed timestamp; `max_age` only instructs the browser.
+    Also reject tokens whose `iat` is more than 5 minutes old.
+  - Clear the cookie on every launch response, including errors, with the same path and attributes it
+    was set with; otherwise the browser may keep it.
+- **Library integration:** small subclasses of `FlaskCookieService` and `FlaskSessionService` put the state
+  and nonce in that cookie and check them. The library's other storage is disabled: by default it saves
+  each validated token, including name and email, for 24 hours.
+- **Picker record:** a signed hidden form field, valid for 1 hour, holding our user, class, and
+  registration IDs, plus the deployment ID, return URL, and `data` value (if any). The picker page is
+  rendered directly as the response to the launch POST, so the record never needs to be stored between
+  requests. The instructor can read the record but not change it.
+- **Accepted risk: launches are not strictly single-use.** Someone who copies a complete launch request
+  (token *and* cookie) could replay it for up to 5 minutes and be logged in as that user. A token alone is
+  useless. Anyone able to copy both could usually also copy the session cookie, which lasts far longer.
+  Never log launch bodies or cookies. If certification or a school's security review requires strict replay
+  detection, add a table of used nonces, written only after a launch validates.
+  An instructor can also resubmit a picker form within the hour, but each submission rechecks their access.
 - **The main session cookie must also be `Partitioned` in iframes.** Otherwise, some browsers would
   accept the launch and then show the next page as logged out. `GenEdSessionInterface` already sets
   `SameSite=None` for iframes; override `get_cookie_partitioned()` under the same condition. The
   cookie is unchanged outside iframes.
-- **Why not the Flask session:** its `Lax` cookie isn't sent with cross-site POSTs, a client-side
-  session can't reliably block replays, and launch data may exceed the ~4KB cookie limit.
+- **Why not the Flask session:** its `Lax` cookie isn't sent with cross-site POSTs. For the picker, the
+  LMS's `data` value could exceed the ~4KB cookie limit, and two open pickers would overwrite each other.
 - Chrome may briefly allow some cookies through on cross-site POSTs, so a quick test that passes is
   not proof. Check the cookie's attributes directly.
 
@@ -249,8 +274,8 @@ one URL into its LMS and nobody copies client IDs or endpoints. Manual setup rem
   most one link; creating another replaces it, and the admin can revoke it. It is stored readable, so the
   admin can copy it again.
 - **Opening the page doesn't use up the link;** Connect does, by clearing the token atomically before
-  contacting the LMS. If the attempt fails, restore the token (unless the admin has since made a new
-  one) and tell the user to delete any half-finished tool in the LMS before retrying.
+  contacting the LMS. Read the expiry before clearing. If the attempt fails, restore both values, but
+  only where `setup_token IS NULL`, so that a newer link isn't overwritten. Then tell the user to delete any half-finished tool in the LMS before retrying.
 - **No cookies or login are needed:** the token authorizes both requests, so third-party cookie blocking
   doesn't matter. Send `Referrer-Policy: no-referrer`, and never log either token.
 - **Fetch LMS URLs safely,** since they come from the request. Do nothing until the setup token is
@@ -321,14 +346,13 @@ their 1.1 links.
   `{"type": "ltiResourceLink", "title": …, "url": …, "window": {"targetName": "_blank"}}`. The 1.1
   `@context`/`@graph` format is not used. The library's `DeepLinkResource` can't output `window`, so
   subclass it and extend `to_dict()`.
-- The picker submits the selection (table, share link, and item ID) and its launch ID to our server. We
-  check that the launch record (Decision 4) is unexpired and matches the session's current user and
-  class, and that the user is an instructor there.
+- The picker submits the selection (table, share link, and item ID) and its signed record (Decision 4) to
+  our server. We check that the record's signature is valid, that it is unexpired and matches the
+  session's current user and class, and that the user is an instructor there.
 - We then look up the item in that class, recheck access as `_resolve_deep_link()` does, and build
   the content item ourselves. We sign the reply and return a page that auto-submits it to the LMS.
-  The launch ID works once: delete it atomically when the reply is created.
 - `iss` and `client_id` come from the record's registration, and `deployment_id`, the return URL, and any
-  `data` value from the record itself, never from the form. Build the reply with the library's
+  `data` value from the signed record, never from unsigned form fields. Build the reply with the library's
   `DeepLink` class directly, since there is no saved token to reload.
 - Only instructors may use the picker, as today.
 
@@ -353,8 +377,8 @@ their 1.1 links.
 - For manual setup, show the values a school needs (config URL, login and launch URLs, and JWKS URL) and
   where to enter them. Always give the JWKS URL, not a copy of the public key, which
   would stop working if the key changed.
-- Save blank 1.3 fields as `NULL`, not empty strings, which would defeat the table's `CHECK` and `UNIQUE`
-  constraints.
+- Save blank 1.3 fields and a blank 1.1 secret as `NULL`; the table rejects empty strings. Clearing the
+  1.1 secret keeps `lti11_key`, which account linking and the wrong-registration check still need.
 - `lti11_key` can't be edited after creation (as today), since existing users' 1.1 IDs contain it.
 - Block deletion of a registration that has classes (as today). Users need no check: row IDs are
   never reused, so leftover external IDs are harmless.
@@ -411,10 +435,11 @@ announcing Moodle support.
 Can be developed alongside Phase 1, but don't run its migration in production until trial items 1 and 2
 are confirmed.
 
-1. Migration and schema: `consumers` → `lti_registrations` (rebuilt, since `lti_consumer` is
-   currently `NOT NULL`), the `classes_lti` rename, the `auth_external` key change, `lti_launches`,
-   and the signing-key table. Existing rows get `name` from their `lti_consumer` value. Row IDs
-   must be preserved.
+1. Migration and schema: `consumers` → `lti_registrations`, the `classes_lti` rename, the
+   `auth_external` key change (which does need a rebuild), and the signing-key table.
+   For `lti_registrations`, rename the table, rename `lti_consumer` to `name`, add the new columns and
+   indexes, copy `name` to `lti11_key` and non-blank secrets to `lti11_secret`, then drop `lti_secret` and
+   the redundant `consumers_idx`. `lti11_key` must be filled before `lti11_secret`, because of its `CHECK`.
 2. Update everything that uses `consumers`: `llm.py`, `classes.py`, `instructor.py`, `app_data.py`
    (filter), `base.py` (startup check), `lti.py`, `admin/`, and the `data.py` files of
    `code_queries`, `language_help`, `paper_ideas`, and `tutors`.
@@ -439,7 +464,7 @@ reconnecting with the same or a different issuer.
 
 ### Phase 3: Launches and accounts
 
-1. Add `pylti1p3next` (if Phase 2 didn't), with DB-backed registration lookup and launch storage.
+1. Add `pylti1p3next` (if Phase 2 didn't), with DB-backed registration lookup and cookie-based launch state.
 2. `/lti/login` and `/lti/launch`, with validation, roles, and error messages.
 3. The check for launches belonging to another registration, then class lookup, user lookup, and
    account linking.
@@ -449,12 +474,12 @@ Test setup: a harness that signs ID tokens with a test RSA key and simulates the
 launch POST, plus a 1.3 registration in `tests/test_data.sql`. Port the 1.1 tests for roles, class
 creation and renaming, and keeping users separate; keep the 1.1 versions until Phase 6.
 
-Test: unknown issuer or client ID, bad signature, expired token, reused nonce, state mismatch,
-missing cookie, missing claims, institution-only Instructor role, session cookie attributes inside and
+Test: unknown issuer or client ID, bad signature, expired token, missing `exp`, old `iat`, state or
+nonce mismatch, missing, expired, or altered launch cookie, resubmission after the cookie is cleared (on
+success and on error), missing claims, institution-only Instructor role, session cookie attributes inside and
 outside iframes, and mixed 1.1/1.3 launches (in either order) reaching the same class and, when the
 `lti1p1` claim is present, the same account. Also test that a launch naming another registration's 1.1
-key is refused and creates no class, user, or role, and that a completed ordinary launch leaves nothing
-in `lti_launches`.
+key is refused and creates no class, user, or role.
 
 ### Phase 4: Deep linking
 
@@ -462,8 +487,8 @@ in `lti_launches`.
 2. Saved-link launches, including links created under 1.1, with today's fallback message for links
    that can't be resolved.
 
-Port the existing 1.1 deep-link tests to 1.3. Also test picker submissions with an expired, reused,
-or unknown launch ID, or one issued to another user or class.
+Port the existing 1.1 deep-link tests to 1.3. Also test picker submissions with an expired,
+altered, or missing record, or one issued to another user or class.
 
 ### Phase 5: Docs and rollout
 
@@ -487,9 +512,8 @@ Start only when logs show no recent 1.1 launches; copied courses may keep some g
 - Remove `pylti`, `PYLTI_CONFIG`, `reload_consumers()`, the 1.1 launch code, `config.xml`, account
   linking, the check for launches belonging to another registration, and the 1.1 tests with their
   `oauthlib` dependencies.
-- Drop the `lti11_` columns (needs a table rebuild, as `lti11_key` is `UNIQUE`) and their check. Carry
-  over the table's `sqlite_sequence` value: a rebuild otherwise resets it to the highest surviving ID,
-  and a deleted registration's ID could be reused, matching one school's users to another's.
+- Drop `lti11_secret` (its `CHECK` goes with it), then the `lti11_key` index, then `lti11_key`. No table
+  rebuild is needed.
 - Keep rows for schools that never moved to 1.3, so their old classes still have an owner.
 - Keep `/lti/` working as a link identifier (Decision 5).
 
