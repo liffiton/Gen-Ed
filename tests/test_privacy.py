@@ -3,12 +3,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import re
+from importlib import resources
 from unittest.mock import MagicMock
 
+import pytest
 from flask import Flask, url_for
 
+from components.code_queries.data import gen_query_charts
 from components.learning_contexts import contexts_config_table
 from components.tutors.data import guided_tutor_config_table
+from gened.app_data import Filters
+from gened.data_deletion import delete_class_data, delete_user_data
 from gened.db import get_db
 from tests.conftest import AppClient
 
@@ -130,6 +135,79 @@ def test_delete_user_data_full_process(app: Flask, instructor: AppClient) -> Non
             assert chat['chat_json'] == '{}', "Chat JSON should be empty"
 
 
+# (response_text before deletion, response_text after deletion)
+RESPONSE_TEXT_CASES = [
+    ('{"main": "SECRET"}', '{"main":"[deleted]"}'),
+    ('{"insufficient": "SECRET", "main": "SECRET"}', '{"insufficient":"[deleted]","main":"[deleted]"}'),
+    ('{"error": "SECRET"}', '{"error":"[deleted]"}'),
+    ('SECRET (not JSON)', None),
+    (None, None),
+]
+
+
+def _insert_response_cases(user_id: int, role_id: int) -> list[int]:
+    """Insert one query per response text case and return their row IDs."""
+    db = get_db()
+    ids = []
+    for response_text, _ in RESPONSE_TEXT_CASES:
+        cur = db.execute(
+            "INSERT INTO code_queries (issue, response_json, response_text, user_id, role_id) VALUES ('issue', '[\"SECRET\"]', ?, ?, ?)",
+            [response_text, user_id, role_id]
+        )
+        assert cur.lastrowid is not None
+        ids.append(cur.lastrowid)
+    db.commit()
+    return ids
+
+
+def _check_response_cases(query_ids: list[int]) -> None:
+    db = get_db()
+    for query_id, (_, expected) in zip(query_ids, RESPONSE_TEXT_CASES, strict=True):
+        row = db.execute("SELECT response_json, response_text FROM code_queries WHERE id=?", [query_id]).fetchone()
+        assert row['response_json'] is None
+        assert row['response_text'] == expected
+
+
+@pytest.mark.parametrize("delete_by", ["user", "class"])
+def test_deletion_removes_responses_but_keeps_outcomes(app: Flask, delete_by: str) -> None:
+    """Response text is removed, while chart counts of query outcomes are unaffected."""
+    with app.app_context():
+        # user 13 has role 6 in class 2
+        query_ids = _insert_response_cases(user_id=13, role_id=6)
+        # move rows with invalid JSON out of the charts' date range, as the charts cannot process them
+        get_db().execute("UPDATE code_queries SET query_time='2020-01-01' WHERE NOT json_valid(response_text)")
+        charts_before = gen_query_charts(Filters())
+        assert sum(charts_before[0].series['errors']) == 1
+        assert sum(charts_before[0].series['insufficient']) == 1
+
+        if delete_by == "user":
+            delete_user_data(13)
+        else:
+            delete_class_data(2)
+
+        _check_response_cases(query_ids)
+        assert gen_query_charts(Filters()) == charts_before
+
+
+def test_scrub_deleted_responses_migration(app: Flask) -> None:
+    """The migration scrubs already-deleted queries only, and can safely be re-run."""
+    script = resources.files('components.code_queries').joinpath(
+        'migrations/20261223--code_queries--scrub-deleted-responses.sql'
+    ).read_text(encoding='utf-8')
+
+    with app.app_context():
+        db = get_db()
+        deleted_ids = _insert_response_cases(user_id=-1, role_id=6)
+        others_sql = "SELECT * FROM code_queries WHERE user_id != -1 ORDER BY id"
+        others_before = [tuple(row) for row in db.execute(others_sql).fetchall()]
+        assert others_before
+
+        for _ in range(2):
+            db.executescript(script)
+            _check_response_cases(deleted_ids)
+            assert [tuple(row) for row in db.execute(others_sql).fetchall()] == others_before
+
+
 def test_delete_user_data_unauthorized(app: Flask, client: AppClient) -> None:
     """Test unauthorized access to user data deletion"""
     # Test without login
@@ -227,6 +305,8 @@ def test_delete_class_full_process(app: Flask, instructor: AppClient) -> None:
             assert query['issue'] == '[deleted]', "Query issue should be deleted"
             assert query['context_name'] == '[deleted]', "Query context_name should be deleted"
             assert query['context_string_id'] is None, "Query context_string_id should be nulled"
+            assert query['response_json'] is None, "Query response_json should be nulled"
+            assert query['response_text'] == '{"main":"[deleted]"}', "Query response text should be deleted"
 
         # Check contexts anonymization
         contexts = db.execute("SELECT * FROM config_items WHERE item_type=? AND class_id = ?", [contexts_config_table.name, class_id]).fetchall()
