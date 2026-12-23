@@ -66,11 +66,19 @@ class ConfigItem(msgspec.Struct):
         attrs['row_id'] = row['id']
         return msgspec.convert(attrs, cls)
 
-    def to_json(self) -> str:
-        """ Dump config data (all but row_id) to JSON """
-        d = msgspec.structs.asdict(self)
+    def to_dict(self) -> dict[str, Any]:
+        """ Convert config data (all but row_id) to plain, JSON-serializable types.
+        In templates, use this with `| tojson` to safely embed the data in a page.
+        """
+        d: dict[str, Any] = msgspec.to_builtins(self)
         d.pop("row_id")
-        return msgspec.json.encode(d).decode()
+        return d
+
+    def to_json(self) -> str:
+        """ Dump config data (all but row_id) to JSON for storage.
+        Not escaped for HTML; do not insert this into a page (see `to_dict()`).
+        """
+        return msgspec.json.encode(self.to_dict()).decode()
 
 
 class ConfigShareLink(msgspec.Struct, frozen=True, kw_only=True):

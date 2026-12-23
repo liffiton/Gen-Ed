@@ -4,6 +4,7 @@
 
 """Tests for tutors component serialization and data models."""
 
+import re
 from typing import Any
 
 import msgspec
@@ -358,3 +359,37 @@ def test_inquiry_chat_uses_selected_context(app: Flask, client: AppClient, monke
     assert 'avoid2' in system_prompt
     assert 'Environment and tools' in system_prompt
     assert 'Terms and concepts to avoid' in system_prompt
+
+
+def test_tutor_edit_form_escapes_config_in_script(app: Flask, instructor: AppClient) -> None:
+    """Config values must not be able to break out of the edit form's script element."""
+    payload = "</script><script>alert('xss')</script>"
+    response = instructor.post('/instructor/config/table/guided_tutor/create', data={
+        'name': f'name{payload}',
+        'topic': f'topic{payload}',
+        'context': f'context{payload}',
+        'document_filename[]': f'filename{payload}',
+        'document_text[]': f'text{payload}',
+        'document_use_in[]': 'setup,chat',
+        'objectives': f'objective{payload}',
+        'questions[0]': f'question{payload}',
+        'opening_message': f'opening{payload}',
+    })
+    assert response.status_code == 302
+
+    with app.app_context():
+        row = get_db().execute("SELECT id FROM config_items WHERE item_type='guided_tutor' ORDER BY id DESC").fetchone()
+
+    response = instructor.get(f'/instructor/config/table/guided_tutor/edit/{row["id"]}')
+    assert response.status_code == 200
+    assert '<script>alert' not in response.text
+
+    # The data is still present and intact
+    match = re.search(r'const orig_tutor = (.*);  //', response.text)
+    assert match
+    data = msgspec.json.decode(match.group(1))
+    assert data['topic'] == f'topic{payload}'
+    assert data['documents'][0]['text'] == f'text{payload}'
+    assert set(data['documents'][0]['use_in']) == {'setup', 'chat'}
+    assert data['objectives'] == [{'name': f'objective{payload}', 'questions': [f'question{payload}']}]
+    assert data['opening_message'] == f'opening{payload}'
