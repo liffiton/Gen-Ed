@@ -66,6 +66,14 @@ def delete_class_data(class_id: int) -> None:
     """Delete/anonymize all personal data for the given class."""
     db = get_db()
 
+    # Clear all config items (of any type), as names and configs may contain personal information
+    db.execute("""
+        UPDATE config_items
+        SET name = '[deleted]' || id,
+            config = '{}'
+        WHERE class_id = ?
+    """, [class_id])
+
     # Call component-specific data deletion handler(s)
     for component in get_registered_components():
         if handler := component.deletion_handler:

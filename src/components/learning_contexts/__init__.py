@@ -7,7 +7,6 @@ from flask import Blueprint
 from gened.components import GenEdComponent
 
 from .config_table import contexts_config_table
-from .data import ContextsDeletionHandler
 from .model import ContextConfig
 
 # This component does not have any routes, but we use a Blueprint to register
@@ -21,7 +20,6 @@ gened_component = GenEdComponent(
     description="Instructors can define learning contexts that provide additional information to LLMs along with individual queries or chats.",
     blueprint=bp,
     config_table=contexts_config_table,
-    deletion_handler=ContextsDeletionHandler,
     migrations_dir="migrations",
     always_enabled=True,  # always on, not toggleable by instructors
 )

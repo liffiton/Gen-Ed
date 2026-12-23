@@ -7,7 +7,8 @@ from unittest.mock import MagicMock
 
 from flask import Flask, url_for
 
-from components.learning_contexts.data import ITEM_TYPE as CONTEXT_ITEM_TYPE
+from components.learning_contexts import contexts_config_table
+from components.tutors.data import guided_tutor_config_table
 from gened.db import get_db
 from tests.conftest import AppClient
 
@@ -175,7 +176,7 @@ def test_delete_class_full_process(app: Flask, instructor: AppClient) -> None:
         db = get_db()
         initial_queries = db.execute("SELECT COUNT(*) FROM code_queries WHERE role_id IN (SELECT id FROM roles WHERE class_id = ?)",
 [class_id]).fetchone()[0]
-        initial_contexts = db.execute("SELECT COUNT(*) FROM config_items WHERE item_type=? AND class_id = ?", [CONTEXT_ITEM_TYPE, class_id]).fetchone()[0]
+        initial_contexts = db.execute("SELECT COUNT(*) FROM config_items WHERE item_type=? AND class_id = ?", [contexts_config_table.name, class_id]).fetchone()[0]
         assert initial_queries > 0, "Test data should include queries"
         assert initial_contexts > 0, "Test data should include contexts"
 
@@ -228,7 +229,7 @@ def test_delete_class_full_process(app: Flask, instructor: AppClient) -> None:
             assert query['context_string_id'] is None, "Query context_string_id should be nulled"
 
         # Check contexts anonymization
-        contexts = db.execute("SELECT * FROM config_items WHERE item_type=? AND class_id = ?", [CONTEXT_ITEM_TYPE, class_id]).fetchall()
+        contexts = db.execute("SELECT * FROM config_items WHERE item_type=? AND class_id = ?", [contexts_config_table.name, class_id]).fetchall()
         for context in contexts:
             assert context['name'].startswith('[deleted]'), "Context names should be anonymized"
             assert context['config'] == '{}', "Context configs should be emptied"
@@ -245,6 +246,31 @@ def test_delete_class_full_process(app: Flask, instructor: AppClient) -> None:
             "users", "WHERE last_class_id = ?", [class_id],
             0, "No users should reference deleted class"
         )
+
+
+def test_delete_class_clears_tutor_configs(app: Flask, instructor: AppClient) -> None:
+    """Deleting a class clears its tutor configs but not those of other classes."""
+    item_type = guided_tutor_config_table.name
+
+    with app.app_context():
+        db = get_db()
+        for class_id in (2, 3):
+            db.execute(
+                "INSERT INTO config_items (class_id, item_type, name, class_order, available, config) VALUES (?, ?, ?, ?, ?, ?)",
+                [class_id, item_type, 'my tutor', 0, '0001-01-01', '{"topic": "my topic"}'],
+            )
+        db.commit()
+
+    response = instructor.post('/instructor/class/delete', data={'class_id': 2, 'confirm_delete': 'DELETE'})
+    assert response.status_code == 302
+
+    with app.app_context():
+        rows = get_db().execute("SELECT * FROM config_items WHERE item_type=? ORDER BY class_id", [item_type]).fetchall()
+        deleted, other = rows
+        assert deleted['name'] == f"[deleted]{deleted['id']}"
+        assert deleted['config'] == '{}'
+        assert other['name'] == 'my tutor'
+        assert other['config'] == '{"topic": "my topic"}'
 
 
 def test_delete_class_unauthorized(app: Flask, client: AppClient) -> None:
