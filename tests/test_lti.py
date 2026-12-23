@@ -33,7 +33,7 @@ class LTIConsumer:
         self.consumer_key = consumer_key
         self.consumer_secret = consumer_secret
 
-    def generate_launch_request(self, user_and_role: str, class_config: dict[str, str]=CLASS, *, message_type: str = "basic-lti-launch-request", context_id: str = "course54321", return_url: str | None = None, query: str = "") -> tuple[str, dict[str, str], str]:
+    def generate_launch_request(self, user_and_role: str, class_config: dict[str, str]=CLASS, *, message_type: str = "basic-lti-launch-request", context_id: str = "course54321", return_url: str | None = None, query: str = "", omit: tuple[str, ...] = ()) -> tuple[str, dict[str, str], str]:
         params = {
             "user_id": user_and_role,
             "roles": user_and_role,
@@ -50,6 +50,8 @@ class LTIConsumer:
         }
         if return_url is not None:
             params["content_item_return_url"] = return_url
+        for key in omit:
+            del params[key]
 
         headers = {'Content-Type': oauth1.rfc5849.CONTENT_TYPE_FORM_URLENCODED}
 
@@ -143,6 +145,35 @@ def test_lti_auth_success(app: Flask, client: AppClient, role: str, internal_rol
     assert USER['fullname'] in result.text
     assert USER['email'] in result.text
     assert f"{CLASS['label']} ({internal_role})" in result.text
+
+
+def test_lti_relaunch_does_not_inherit_previous_user(app: Flask, client: AppClient) -> None:
+    """ A launch omitting values must not pick them up from an earlier launch in the same session. """
+    lti = LTIConsumer('consumer.domain', 'seecrits1')
+    uri, headers, body = lti.generate_launch_request("Instructor")
+    assert client.post(uri, headers=headers, data=body).status_code == 302
+
+    # a different user launches without logging out; the LMS sends no email or roles
+    uri, headers, body = lti.generate_launch_request("other_user", omit=("lis_person_contact_email_primary", "roles"))
+    result = client.post(uri, headers=headers, data=body)
+    assert result.status_code == 302
+    with app.test_request_context():
+        assert result.location == url_for(app.config['DEFAULT_LOGIN_ENDPOINT'])
+
+    result = client.get('/profile/')
+    assert USER['email'] not in result.text
+    assert f"{CLASS['label']} (student)" in result.text
+    assert client.get('/instructor/config/').status_code == 403
+
+
+def test_lti_relaunch_requires_own_name_or_email(client: AppClient) -> None:
+    """ A launch with neither name nor email is rejected even if an earlier launch had both. """
+    lti = LTIConsumer('consumer.domain', 'seecrits1')
+    uri, headers, body = lti.generate_launch_request("Instructor")
+    assert client.post(uri, headers=headers, data=body).status_code == 302
+
+    uri, headers, body = lti.generate_launch_request("other_user", omit=("lis_person_contact_email_primary", "lis_person_name_full"))
+    assert client.post(uri, headers=headers, data=body).status_code == 400
 
 
 def test_lti_class_name_change(app: Flask, client: AppClient) -> None:

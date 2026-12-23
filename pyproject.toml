@@ -31,7 +31,7 @@ dependencies = [
     "markdown-it-py~=4.0",
     "msgspec~=0.22.0",
     "openai~=3.0",
-    "pylti@git+https://github.com/liffiton/pylti",
+    "pylti@git+https://github.com/liffiton/pylti@v0.8.1",
     "pyrage~=1.4.0",
     "python-dotenv~=1.2.0",
     "tzdata",  # Timezone data (needed on Windows; can make a difference on Linux)
