@@ -1,367 +1,434 @@
 # LTI 1.3 Migration Plan
 
-Status: **planning / discussion** — Decisions 1–7 recorded; the three §11 questions need confirmation before implementation begins.
-Origin: `TODO.txt` — *"LTI: Migrate to 1.3 — Investigate existing LTI 1.3 libraries / Select one / Migrate."*
+Status: **ready for the Canvas trial (Phase 1) and Phase 2, which can run in parallel.** Items marked
+**[verify]** are assumptions that the trial must confirm before Phase 3 starts and before the Phase 2
+migration is run in production.
 
 ---
 
-## 1. Goal
+## 1. Goal and scope
 
-Replace the framework's LMS integration (currently LTI 1.1 via `pylti`) with LTI 1.3
-(LTI Advantage), using the **`pylti1p3next`** library. LTI is core framework functionality
-(`src/gened/lti.py`), so both applications (`codehelp`, `starburst`) and all components that
-participate in deep linking benefit from the migration.
+Add LTI 1.3 to the framework (`src/gened/`, so both CodeHelp and Starburst benefit) using
+`pylti1p3next`, then retire LTI 1.1 (`pylti`) once it is no longer in use.
 
-Platform scope: **Canvas (primary) and Moodle are must-support** (both have setup docs today);
-Blackboard / D2L / Sakai / Open edX / etc. are best-effort follow-ups, verified against their
-quirks (e.g., D2L key rotation, Blackboard shared registrations) when demanded.
+- **Platforms:** Canvas (primary; nearly all current users) and Moodle must work. Others are
+  best-effort, if demanded.
+- **In scope:** LMS-initiated launches and deep linking (picking content to link from the LMS).
+- **Out of scope:** Dynamic Registration, roster sync (NRPS), grade passback (AGS), data-privacy
+  launches, and Platform Storage. Launches must tolerate the related claims and ignore them.
 
-Flow scope: **LMS-initiated launches only.** Tool-initiated workflows such as Dynamic Registration
-and outbound NRPS/AGS service requests are not part of this migration (Decisions 6–7).
+### Rollout policy
 
----
-
-## 2. Current state (LTI 1.1)
-
-| Area | Today |
-|---|---|
-| Library | `pylti` (fork: `pylti@git+https://github.com/liffiton/pylti`), LTI 1.1 only, OAuth 1.0a |
-| Launch endpoint | `POST /lti/` — verifies OAuth signature, stashes launch params in Flask session, maps roles (`instructor`/`teachingassistant` → `instructor`, else `student`), requires name or email |
-| Identity | User `ext_id = "{consumer}_{lti_user_id}_{email}"` via `ext_login_update_or_create('lti', ...)`; class via `get_or_create_lti_class(lti_consumer_id, context_id, class_name)` |
-| Schema | `consumers` (`lti_consumer` key, `lti_secret`, per-consumer `llm_api_key`, `model_id`); `classes_lti` keyed `(lti_consumer_id, lti_context_id)`; `auth_external` keyed `(auth_provider, ext_id)` |
-| Consumer management | Admin UI at `/admin/consumer/`; `reload_consumers()` loads all consumers into pylti's in-memory config at startup and after admin changes |
-| Deep linking (1.1 style) | `/lti/config.xml` cartridge (Canvas `editor_button`, `ContentItemSelectionRequest`); `/instructor/config/lti_content_select` POSTs `content_items` JSON to `content_item_return_url`; saved links re-launch at `/lti/?dl_table=…&dl_link=…&content_id=…` |
-| Auth provider | `'lti'` is an `AuthProviderExt`; users get 0 tokens by default (LLM usage billed to the consumer's `llm_api_key`) |
-| Sessions/cookies | `GenEdSessionInterface` (`src/gened/base.py`) sets `SameSite=None` for iframe requests (`Sec-Fetch-Dest: iframe`) and `Lax` otherwise |
-| Tests | `tests/test_lti.py` — signs 1.1 launches with `oauthlib` against a `consumer.domain` fixture in `tests/test_data.sql` |
-| Docs | Per-app `lti_setup_canvas.md` / `lti_setup_moodle.md` (+ screenshots in `media/docs/`) |
+- New registrations use 1.3. Existing classes stay on 1.1 as far as the LMS allows, and we do no
+  bulk data migration.
+- Schools keep their 1.1 tool installed, alongside 1.3, until its courses finish.
+- **Mixed courses are expected.** When a 1.3 tool is installed on the same domain as a 1.1 tool,
+  Canvas starts launching matching 1.1 module items and assignments through 1.3, with no opt-out,
+  while the 1.1 course menu link keeps launching 1.1. An account-level install affects every course
+  below it. Decisions 2 and 3 make both kinds of launch reach the same class and user.
 
 ---
 
-## 3. Decision 1 — Phased replacement of 1.1
+## 2. Decisions
 
-**Decision: phased replacement.** Implement 1.3 as the primary path and the only path for new
-registrations; keep existing 1.1 consumers working during a transition window, then remove 1.1
-once institutions have migrated. Do **not** build a permanent dual-stack. (A hard cutover was
-rejected because CodeHelp is in production with registered institutions.)
+### Decision 1: Library is `pylti1p3next`
 
-Rationale & migration path:
+[`pymsglobal/pylti1p3next`](https://github.com/pymsglobal/pylti1p3next), pinned `~=2.0`; it is
+imported as `pylti1p3`.
 
-1. **Data-model conflict with permanent coexistence.** `classes_lti` is keyed
-   `(lti_consumer_id, lti_context_id)`, and 1.1/1.3 use different `ext_id` schemes. Launching
-   the same course under both a 1.1 and a 1.3 registration would create **two separate classes**
-   and **two user accounts** for the same people.
-2. **Legacy & maintenance burden.** 1.1 relies on OAuth 1.0a shared secrets and is superseded by
-   1.3 across all major LMSes. Maintaining two launch flows, registration models, deep-linking
-   mechanisms, and test suites is unsustainable for a single-maintainer project.
-3. **Transition behavior.** Existing 1.1 classes and users are left in place; institutions
-   adopting 1.3 register fresh, and no data is merged or re-pointed. A few users may temporarily
-   have two accounts during the transition, which is acceptable since LTI links in any course
-   still route them to the right resources.
+- It handles the security-critical parts (OIDC login, token validation, deep-link signing), is
+  MIT-licensed, has several maintainers, and includes Flask support.
+- Fallback if it proves unsuitable: build on Authlib and `joserfc`.
+- We supply DB-backed registration config (a `ToolConfAbstract` implementation) and launch storage
+  (Decision 4). The library supports both, and lets us accept any deployment (Decision 6).
+- It ships type information (`py.typed`), but its Flask classes are partly untyped, so `mypy` may need
+  a few targeted ignores.
+- Override these library defaults:
+  - `check_iss_has_one_client()` must return `False` and `check_iss_has_many_clients()` `True`, since
+    all Canvas-hosted schools share one issuer.
+  - Pass in a `requests` session that sets a timeout. The library fetches LMS keys without one, so a
+    stalled LMS could tie up a server process.
 
-End state: **one registration model (1.3)**; `pylti`, `/lti/config.xml`, and all 1.1 code paths
-removed.
+### Decision 2: One `lti_registrations` table, evolved from `consumers`
 
----
+`consumers` is renamed and extended. Each row is one connection from an LMS to the app, and may hold
+1.1 credentials, 1.3 credentials, or both. A school may have several.
 
-## 4. Decision 2 — Library: `pylti1p3next`
+```sql
+-- One connection from an LMS to this app (a school may have several).
+-- Holds LTI 1.1 credentials, LTI 1.3 credentials, or both (while a school is transitioning).
+CREATE TABLE lti_registrations (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,  -- never reused: it is part of users' ext_ids
+    name                  TEXT NOT NULL,  -- label shown in the admin UI
+    llm_api_key           TEXT,
+    model_id              INTEGER NOT NULL,
+    created               DATETIME DEFAULT CURRENT_TIMESTAMP,
 
-**Chosen: [`pymsglobal/pylti1p3next`](https://github.com/pymsglobal/pylti1p3next)** (per maintainer
-direction, 2026-12).
+    -- LTI 1.3: all set or all NULL
+    lti13_issuer          TEXT,
+    lti13_client_id       TEXT,
+    lti13_auth_login_url  TEXT,
+    lti13_key_set_url     TEXT,
 
-| Fact | Detail |
-|---|---|
-| What it is | Multi-maintainer fork of `dmitry-viskov/pylti1.3` (via `christianp/pylti1p3next`), under `pymsglobal` |
-| Maintainability | Multiple maintainers (Sébastien Philippot, Christian Lawson-Perfect, Nikolas Nyby); active (`v2.0.2`, 2026-06; `pyjwt` 2.x support) |
-| License | MIT (compatible with AGPL) |
-| Packaging | PyPI package **`pylti1p3next`**; import name remains **`pylti1p3`** |
-| Flask support | `pylti1p3.contrib.flask`: `FlaskRequest`, `FlaskOIDCLogin`, `FlaskMessageLaunch`, `FlaskSessionService`, `FlaskCookieService`, `FlaskServiceConnector` |
-| Config | Supports a custom **`ToolConfAbstract`** implementation (needed for DB-backed registrations) and "one issuer ~ many client-ids" (needed for Canvas) |
-| Typing | No type stubs — will need `# type: ignore[import-untyped]` or a local stub under `mypy` strict |
+    -- LTI 1.1 (deprecated; to be dropped)
+    lti11_key             TEXT UNIQUE,
+    lti11_secret          TEXT,
 
-Alternatives not chosen:
+    FOREIGN KEY(model_id) REFERENCES models(id),
+    UNIQUE (lti13_issuer, lti13_client_id),
+    -- 1.3 credentials are complete or absent
+    CHECK (
+        (lti13_issuer IS NULL) = (lti13_client_id IS NULL)
+        AND (lti13_issuer IS NULL) = (lti13_auth_login_url IS NULL)
+        AND (lti13_issuer IS NULL) = (lti13_key_set_url IS NULL)
+    ),
+    -- a 1.1 secret requires a key
+    CHECK (lti11_secret IS NULL OR lti11_key IS NOT NULL),
+    -- at least one version is configured
+    CHECK (lti13_issuer IS NOT NULL OR lti11_key IS NOT NULL)
+);
+```
 
-- **Hand-build on Authlib + `joserfc`**: avoids a new dependency, but requires hand-rolling the
-  security-critical OIDC launch flow, JWT validation, nonce/state handling, and deep-link JWT
-  signing. Kept as fallback only.
-- **Other libraries** (`dmitry-viskov/pylti1.3`, `simplelti`, etc.): superseded by this fork,
-  immature, or 1.1-only.
+- The LMS's token URL isn't stored: it is needed only for calling LMS services (grades, rosters), which
+  are out of scope.
+- `classes_lti.lti_consumer_id` becomes `lti_registration_id`. Classes are still unique on
+  (registration, context ID).
+- **Why:** queries keep one join and one path throughout, both launch versions find the same class
+  without special code, and dropping the `lti11_` columns leaves close to the schema we would have
+  designed from scratch.
+- **[verify]** Canvas sends the same context ID in 1.1 and 1.3. Its source uses the same function for
+  both (April 2026). The mixed-course handling depends on this.
+- **Each client ID is its own registration, with its own LLM API key and model.** A school can use one
+  client ID for everyone, or several if some instructors have their own LLM keys. If it already has
+  several 1.1 keys, each of those rows gets its own client ID.
+- **Refuse launches that belong to another registration.** One Canvas 1.3 tool takes over links from
+  every 1.1 tool on the same domain within its reach, so a client ID installed too broadly would
+  create duplicate classes and bill the wrong LLM key. If the `lti1p1` claim's `oauth_consumer_key` is
+  the `lti11_key` of a *different* registration, reject the launch before creating anything, log it,
+  and say that the tool is set up incorrectly for this course. Launches without that key can't be
+  checked, so the setup instructions must cover this too. (Temporary, removed with 1.1.)
+- A registration never spans LMS sites: context IDs may collide between sites (e.g., two Moodles).
+- Canvas's production, beta, and test sites have different issuers, so each needs its own row.
 
-**Integration work we still own:**
+### Decision 3: Users are identified by registration and `sub`, linked to 1.1 accounts
 
-1. **Registration storage** — implement a SQLite-backed `ToolConfAbstract` (picks up admin
-   edits without a restart, unlike `reload_consumers()`) over the new `lti_registrations`
-   table (Decision 3).
-2. **Key management** — one global RSA keypair per app, DB-stored, with a public JWKS endpoint
-   (Decision 4).
-3. **Per-platform quirks** — e.g., Canvas ("one issuer ~ many client-ids"), Blackboard shared
-   registrations, D2L key rotation (§14).
-4. **Ops** — unaudited dependency; pin `pylti1p3next~=2.0`, watch upstream, and be prepared to
-   fork if needed.
+1.3 users have `ext_id = "lti13:{registration_id}:{sub}"`. Email is not part of the ID. The prefix
+keeps 1.3 IDs from colliding with 1.1 IDs, which share the same `auth_provider`.
 
-*Note on state storage:* Nonce/state/launch-data storage uses the library's default
-session-based `FlaskSessionService`, validated against the user's session cookie—no separate
-server-side DB table is needed.
+- **Why not issuer and `sub`:** all Canvas-hosted schools share one issuer. The spec makes `sub`
+  unique per issuer, but scoping by registration means a violation can't mix up users across schools.
+- `auth_external` changes so that a user can have several external IDs: its primary key becomes
+  `(auth_provider, ext_id)`, with an index on `user_id`.
 
----
+**Account linking (temporary, removed with 1.1).** Without it, someone in a mixed course would get
+two accounts depending on which link they click, splitting their history and letting a deactivated
+user back in through the other account. On a 1.3 launch:
 
-## 5. Decision 3 — Registration schema: new `lti_registrations` table
+1. Look up the 1.3 ID. If found, use that account.
+2. Otherwise, if the registration has a 1.1 key and the token has an `lti1p1` claim with a
+   `user_id`, rebuild the 1.1 ID (`{lti11_key}_{user_id}_{email}`) and look that up. If found,
+   attach the 1.3 ID to that account.
+3. Otherwise, create a new account.
+4. Whenever the 1.1 ID can be built and isn't yet stored, save it to the account too, so that a
+   later 1.1 launch finds the same account. Never reassign an ID that belongs to another account.
 
-**Decision: add a new `lti_registrations` table** for 1.3 registrations, rather than extending
-`consumers` with a version column.
+The 1.1 ID must be built by the same function in both launch paths. A changed or withheld email
+means no match and so a second account; we accept that.
 
-- The new table holds the 1.3 registration fields (issuer, `client_id`, auth endpoints,
-  `key_set_url`, `deployment_ids`) plus per-registration `llm_api_key` /
-  `model_id`; `UNIQUE(issuer, client_id)` covers Canvas' "one issuer ~ many client-ids".
-- `classes_lti` gains a nullable `lti_registration_id` (exactly one of the consumer/registration
-  FKs set). Existing 1.1 rows continue to use the consumer FK; supporting 1.3 registrations
-  requires updating class lookup, admin queries, and the `llm.py` billing join to handle the
-  registration FK as well.
-- `consumers` is left as-is for 1.1 and dropped when 1.1 is removed (Phase 7).
+**[verify]** Canvas sends `lti1p1.user_id` on every 1.3 launch, including menu and picker launches, and
+it equals the 1.1 `user_id`. Canvas's docs describe the claim only for migrated content, but its source
+(`lib/lti/messages/jwt_message.rb`, April 2026) adds it whenever a user's 1.1 and 1.3 IDs differ.
 
-Rationale: 1.3 registration data doesn't map onto `consumers`' 1.1-shaped columns (there is no
-consumer key; `lti_consumer` is `UNIQUE`, which conflicts with multi-client-id issuers), and
-repurposing the table would overload column semantics and require a cleanup migration at
-Phase 7 anyway. The new-table option costs a handful of mechanical downstream touch points but
-is clean throughout the transition and at the end state. The admin UI shows 1.1 consumers and
-1.3 registrations as separate lists during the transition.
+**No fallback when the claim is missing or doesn't match** (e.g., some merged Canvas users): the person
+gets a second account. We don't match by email, because anyone able to set an arbitrary email in the
+LMS could take over another account in the class, including an instructor's.
 
----
+### Decision 4: Launch state is stored server-side, with its own cookie
 
-## 6. Decision 4 — Key management: one global tool keypair per app
+A 1.3 launch takes two requests, and the second is a POST from another site.
 
-**Decision: one global RSA keypair per app** (codehelp and starburst each get their own, since
-each app has its own database), rather than per-registration keypairs.
+- A new **`lti_launches`** table, `(key, value, expires)`, backs our implementation of the library's
+  `LaunchDataStorage`, which is a key/value store with expiry. Expired rows are purged at each login.
+- **Nonces work once.** The library only checks that a nonce exists, so our `check_value()` must
+  delete it atomically as it checks.
+- **Store no launch tokens.** By default, the library saves each validated token, including name and
+  email, for 24 hours. We pass it our own `FlaskSessionService` subclass in which `save_launch_data()`
+  and `set_state_valid()` do nothing, so an ordinary launch stores only its nonce, for 10 minutes.
+- **Picker launches also store one small record,** for 1 hour, under a random launch ID: our user,
+  class, and registration IDs, plus the deployment ID, return URL, and `data` value (if any). It is
+  written after the user and class are known, and deleted when used.
+- The library's short-lived **`SameSite=None; Secure; HttpOnly; Partitioned`** state cookie ties the
+  launch to the browser, and is used for nothing else. Return `None` from
+  `get_session_cookie_name()` so that the library doesn't set a second, session ID cookie.
+- **The main session cookie must also be `Partitioned` in iframes.** Otherwise, some browsers would
+  accept the launch and then show the next page as logged out. `GenEdSessionInterface` already sets
+  `SameSite=None` for iframes; override `get_cookie_partitioned()` under the same condition. The
+  cookie is unchanged outside iframes.
+- **Why not the Flask session:** its `Lax` cookie isn't sent with cross-site POSTs, a client-side
+  session can't reliably block replays, and launch data may exceed the ~4KB cookie limit.
+- Chrome may briefly allow some cookies through on cross-site POSTs, so a quick test that passes is
+  not proof. Check the cookie's attributes directly.
 
-- **Threat model (rationale):** the private key signs *our outgoing* JWTs (deep-link responses,
-  future NRPS/AGS requests) — never launch verification, which uses the platform's keys. Key
-  compromise therefore means impersonating the tool to the LMSes (content injection now; roster
-  PII if NRPS lands), not impersonating users. That bounds the risk enough that per-registration
-  isolation isn't needed now; the JWKS can carry additional keys later without a schema change.
-- **Storage:** DB table (`kid`, PEM private key, public key, created), generated by a `flask`
-  CLI command. Unencrypted for now — same exposure class as the `lti_secret` and `llm_api_key`
-  values already stored there. **TODO:** encrypt sensitive columns (this key included) as part
-  of future work on sensitive data at rest.
-- **Protection:** the private key is never rendered in the admin UI after creation (admin sees
-  the `kid`, public key, and JWKS URL only).
-- **JWKS endpoint:** `/lti/jwks.json`. Publish a new public key before using it for signing;
-  retain retired public keys only while valid signed tokens may depend on them, then remove
-  them. Remove a compromised key promptly; platform JWKS caches may delay effective revocation.
+### Decision 5: Fixed launch URL; saved links keep their format
 
----
+- All launches go through `/lti/launch`. It is the only redirect URI registered with the LMS.
+- Saved links keep the current format: `/lti/?dl_table=…&dl_link=…&content_id=…`. In 1.3 this
+  arrives as the signed `target_link_uri` claim. After validation, parse those three values from the
+  claim (not `request.args`) and pass them to `_resolve_deep_link()`. Never redirect to the claim's URL.
+- **Why:** links saved under 1.1 already use this format and may be launched through 1.3.
+- Menu and picker launches use plain `/lti/` as their `target_link_uri` (Decision 9).
+- `/lti/` must therefore remain a valid link identifier after the 1.1 launch code is gone. Say so in
+  a code comment.
 
-## 7. Decision 5 — User identity scheme: `ext_id = "{registration_id}_{sub}"`
+### Decision 6: Accept any deployment of a known registration
 
-**Decision: 1.3 users are identified by `ext_id = "{registration_id}_{sub}"`** (2026-12), where
-`registration_id` is the `lti_registrations` row ID (Decision 3) and `sub` is the ID-token subject
-claim. The launch is **rejected if `sub` is absent**. Email is *not* part of the key (unlike 1.1's
-`{consumer}_{lti_user_id}_{email}`); `users.email` is still stored and updated on every launch via
-`ext_login_update_or_create`'s update path.
+Accept any `deployment_id` once the token validates against a known issuer and client ID. Log it for
+troubleshooting, but don't configure or store it on the registration.
 
-Rationale & platform research (for the must-support LMSes, §1):
+- **Why:** course-by-course installs each get their own ID, and the signature and client ID already
+  identify the registration.
+- Revisit if one client ID is ever shared between schools (e.g., a global key issued by Instructure),
+  since billing would then be ambiguous.
 
-1. **Spec guarantees are registration-scoped.** `sub` is only guaranteed stable and unique *within*
-   a registration (`iss` + `client_id`); OIDC permits platforms to return different `sub` values for
-   the same user under different `client_id`s. Any scheme relying on cross-registration stability of
-   `sub` relies on unspecified behavior.
-2. **Canvas shares one issuer across institutions.** All Instructure-hosted instances use
-   `https://canvas.instructure.com` as the issuer regardless of institution domain (Instructure
-   launch-overview docs; [canvas-lms#1935](https://github.com/instructure/canvas-lms/issues/1935)),
-   and `sub` is an opaque UUIDv4 always included regardless of the key's `privacy_level`. A
-   `{iss}_{sub}` scheme would therefore rest on Canvas UUIDs never colliding *across institutions*;
-   if that ever broke (e.g., self-hosted Canvas with non-UUID subs), two different humans would
-   silently share one account — a PII leak.
-3. **Moodle obfuscates `sub` per tool.** Moodle's issuer is per-site, but its `sub` is an obfuscated
-   value generated per tool registration (pairwise-ish), so `{iss}_{sub}` would not deliver account
-   continuity across registrations there anyway.
-4. **Rejected alternative `{iss}_{sub}`:** its one advantage — same-issuer re-registration continuity
-   — is only half a benefit regardless (classes stay keyed on `registration_id` per Decision 3, so
-   re-created registrations orphan class data even when accounts survive), and it carries the
-   collision risk above.
-5. **Cost accepted:** deleting + re-creating a registration orphans user accounts and classes —
-   already covered by Decision 1 (fresh registrations ⇒ fresh accounts is acceptable). Mitigations:
-   the admin deletion guard (block deleting a registration referenced by `classes_lti`) plus
-   admin/docs guidance to *edit registrations in place rather than delete-and-recreate*.
-6. **Dropping email from the key** also fixes a 1.1 quirk (accounts orphaned when a user's email
-   changed) and matches 1.3 reality, where email claims are often absent (Canvas `privacy_level`,
-   Moodle).
+### Decision 7: Roles come from course-level roles only
 
----
+Match exact URIs in the course (`membership`) vocabulary:
 
-## 8. Decision 6 — LTI Advantage services: deep linking only for now
+- `http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor` → `instructor`
+- `http://purl.imsglobal.org/vocab/lis/v2/membership/Instructor#TeachingAssistant` → `instructor`
+- Everything else (learners, observers, course designers, no course role) → `student`
 
-**Decision: implement deep linking as the only LTI Advantage service** (2026-12). NRPS (roster
-sync) and a data-privacy launch flow are deferred until demand exists; AGS (grade passback),
-submission review, and course groups are out of scope. The launch handler should tolerate optional
-service claims and keep them available in validated launch data, but must not treat their URLs as
-registration-wide settings: service endpoints may be launch/context-specific and can vary between
-messages. No service-specific database columns are needed now; if a future service needs durable
-or asynchronous access, decide then what launch/context data to persist.
+Instructor or TA wins if there are several. Institution and system roles are ignored: an instructor
+at the school may be a student in this course. As today, a role is saved only on a user's first
+launch into a class, so later launches don't overwrite changes made in our app.
 
-Rationale:
+### Decision 8: New tab by default, iframes where the browser allows them
 
-1. **Deep linking is unambiguously must-have.** It directly replaces the 1.1
-   `ContentItemSelectionRequest` flow that components (`tutors`, `learning_contexts`) already build
-   `ConfigShareLink` URLs around; without it the migration is a functional regression.
-2. **NRPS is the most expensive service to add** (service-endpoint discovery, scoped OAuth tokens,
-   roster storage, periodic re-sync for mid-semester enrollments/drops) and nothing in the current
-   1.1 feature set needs it — launches provision users on demand today. NRPS `user_id` values are
-   also per-registration, so adding NRPS later doesn't change the identity scheme (Decision 5).
-3. **The data-privacy flow can reuse existing deletion logic.**
-   `data_deletion.py::delete_user_data()` is already fully implemented and component-aware. If a
-   supported, standardized privacy-launch flow is later selected, its message validation and
-   response must follow that specification; do not assume it is an NRPS/AGS-style service URL
-   supplied in an ordinary LTI launch.
-4. **Keeping optional service claims available in validated launch data is low-cost** and avoids
-   conflating launch-scoped service details with registration configuration. Durable storage can be
-   designed if and when a future service requires it.
+- Request a new tab wherever the LMS lets us (menu link and links added with the picker).
+- If the launch cookie is missing, show a clear message suggesting a new tab or another browser.
+- Known gap: the picker always opens in an iframe, so it may not work in browsers that block
+  third-party cookies (e.g., Safari). Partitioned cookies (Decision 4) may narrow this gap
+  **[verify]**. Platform Storage for the picker is a possible later addition.
 
----
+### Decision 9: Manual registration, with a Canvas config URL
 
-## 9. Decision 7 — Manual registration only
+- An admin adds each registration in our admin UI, after the school creates its developer key and
+  sends us the client ID.
+- In Canvas, only an account admin can create a developer key, once per client ID. Instructors can then
+  usually install the tool in their own courses with the client ID, unless the school prevents it.
+- **`/lti/config.json`** gives Canvas its full tool configuration (URLs, placements, new-tab
+  setting, `privacy_level: public`), generated by the running app. It replaces `config.xml`.
+  - `domain` is the app's own host, so that Canvas matches existing 1.1 links to the 1.3 tool.
+  - `target_link_uri` is `/lti/` for every placement, the same URL as the 1.1 tool's. Our 1.1 config
+    sets no `domain`, so Canvas can find the associated 1.1 tool only by URL. With `/lti/launch`, menu
+    and picker launches would lack the `oauth_consumer_key` that Decision 2's check needs.
+- The registration form has **Canvas presets** for production, beta, and test that fill in the issuer
+  (`https://canvas[.beta|.test].instructure.com`) and endpoints
+  (`https://sso[.beta|.test].canvaslms.com/api/lti/authorize_redirect` and `…/api/lti/security/jwks`).
+  Moodle and others are entered by hand.
 
-**Decision: support manual registration only** — an admin configures the integration on both
-sides: entering LMS-issued registration details in the tool's admin UI and copying tool-side
-configuration values into the LMS, matching today's manually managed consumer flow (2026-12).
-Dynamic Registration is not implemented; if demand appears, it can be added later as an additive
-registration endpoint writing to the same `lti_registrations` table.
+### Decision 10: One signing key pair per app
 
-Rationale:
-
-1. **Dynamic Registration is real work with no current counterpart**: hosting a registration
-   endpoint, validating registration tokens, persisting platform-pushed configuration, and handling
-   re-registration/updates.
-2. **Manual fits the existing flow and the in-place editing model.** The current admin flow already
-   matches what institutions are used to, and Decisions 3/5 lean toward *editing* registrations in
-   place rather than re-creating them.
-3. **The main benefit — bulk onboarding across many Canvas subaccounts — is not a stated need**
-   (§1 lists a small set of institutions with existing setup docs).
-4. **Admin-UI consequence:** the admin UI is where the "what do I copy into Canvas/Moodle"
-   instructions live; per-LMS setup instructions are UI-phase work (Phase 4), not an
-   architectural concern.
-
----
-
-## 10. LTI 1.1 → 1.3 differences affecting this codebase
-
-`pylti1p3next` handles the OIDC third-party-initiated login flow and ID-token JWT verification.
-The protocol differences that directly affect this codebase are:
-
-- **Deep linking**: 1.1 `ContentItemSelectionRequest` (form POST of `content_items` JSON) becomes
-  `LtiDeepLinkingRequest` (`message_launch.is_deep_link_launch()`), returning a **signed JWT**
-  with a `content_items` claim to `deep_link_return_url`. The content-item format
-  (`@context`/`@graph`) is unchanged, so `_lti_select_options()` and `lti_content_select.html`
-  are largely reusable.
-- **Saved deep links**: item `url`s (`/lti/?dl_table=…&dl_link=…&content_id=…`) become the
-  `target_link_uri` of future 1.3 launches; `_resolve_deep_link()` logic is reusable inside the
-  new launch flow.
-- **Roles**: 1.3 roles are URIs (`http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor`,
-  `#Learner`, `#TeachingAssistant`, …) rather than short strings.
-- **Identity**: 1.3 user ID is the `sub` claim (per-`client_id` on some LMSes); users are keyed by
-  `ext_id = "{registration_id}_{sub}"` (Decision 5).
-- **Registration data**: replaces `(lti_consumer, lti_secret)` with issuer, `client_id`,
-  `auth_login_url`, `auth_token_url`, (`auth_audience`), `key_set_url`, `deployment_id`(s), and
-  tool public key/JWKS. No `config.xml` cartridge in 1.3.
+- One RSA key pair, stored in the app's database and created automatically when first needed (by the
+  JWKS endpoint or a picker reply). A single-row table (`id INTEGER PRIMARY KEY CHECK (id = 1)`) with
+  `INSERT OR IGNORE`, then a read, keeps concurrent processes from using different keys. The public
+  half is served at `/lti/jwks.json`.
+- The private key signs only our outgoing messages, never user logins, so one key per app is enough.
+  It is stored unencrypted, like the API keys and secrets already there, and never shown in the UI.
+- To replace the key, delete its row; a new one is created on next use. Don't cache the key in memory.
+  Picker replies may fail until each LMS refreshes its cached copy, but launches and saved links are
+  unaffected. Gradual replacement could be added later without changes by schools, as JWKS is a list.
+- **TODO (later, separate work):** encrypt sensitive columns, including this key, `llm_api_key`, and
+  `lti11_secret`.
 
 ---
 
-## 11. Open questions
+## 3. Other requirements
 
-1. **New-window vs. iframe launches?**
-   `GenEdSessionInterface` already handles `SameSite=None` for iframes (§2), so decide the
-   desired 1.3 launch UX and verify iframe behavior during implementation.
-2. **Saved deep-link parameter scheme:** keep the existing `dl_table`/`dl_link`/`content_id`
-   query-param scheme for saved-link re-launches, or introduce a new custom-param scheme?
-   Affects `_resolve_deep_link()` and components' `ConfigShareLink` URLs.
-3. **Role mapping:** 1.3 role URIs → `instructor`/`student`; confirm TA/designer/observer
-   handling (today: TA → `instructor`, everything else → `student`).
+**Launch validation**
 
----
+- Accept only `LtiResourceLinkRequest` and `LtiDeepLinkingRequest`. The library also accepts privacy and
+  submission-review launches, so reject those ourselves.
+- **Class name:** use `context.label`, else `context.title`, else `context.id`.
+- Reject launches with no context, with a message saying to launch from within a course.
+- Reject launches with no `sub`, or with neither a name nor an email. The message should mention
+  the LMS's privacy setting.
+- Preserve current defaults: 0 query tokens for LTI users, with usage billed to the registration.
 
-## 12. Implementation outline
+**Deep linking**
 
-Phases are indicative; ordering within a phase is flexible. Each phase should keep the test suite
-green (§13).
+- The 1.3 reply is a signed JWT (form field `JWT`) with `content_items` as a plain JSON array:
+  `{"type": "ltiResourceLink", "title": …, "url": …, "window": {"targetName": "_blank"}}`. The 1.1
+  `@context`/`@graph` format is not used. The library's `DeepLinkResource` can't output `window`, so
+  subclass it and extend `to_dict()`.
+- The picker submits the selection (table, share link, and item ID) and its launch ID to our server. We
+  check that the launch record (Decision 4) is unexpired and matches the session's current user and
+  class, and that the user is an instructor there.
+- We then look up the item in that class, recheck access as `_resolve_deep_link()` does, and build
+  the content item ourselves. We sign the reply and return a page that auto-submits it to the LMS.
+  The launch ID works once: delete it atomically when the reply is created.
+- `iss` and `client_id` come from the record's registration, and `deployment_id`, the return URL, and any
+  `data` value from the record itself, never from the form. Build the reply with the library's
+  `DeepLink` class directly, since there is no saved token to reload.
+- Only instructors may use the picker, as today.
 
-### Phase 1 — Foundations
+**LMS signing keys**
 
-1. **Schema migration** (`src/gened/migrations/`): new registration storage per Decision 3,
-   with no service-specific columns required for the initial scope (Decision 6).
-2. **Key tooling**: `flask` CLI command to generate an RSA keypair; storage and
-   protection per Decision 4.
-3. **DB-backed `ToolConfAbstract`**: map registrations → library config (including "one issuer ~
-   many client-ids" for Canvas).
-4. **JWKS endpoint**: expose the tool's public key(s) at `/lti/jwks.json` (Decision 4).
-5. Add `pylti1p3next~=2.0` to `pyproject.toml`.
+- Don't cache an LMS's public keys, so launches keep working when it changes them. The library fetches
+  them on each launch by default, so leave its caching off.
 
-### Phase 2 — Launch endpoints & provisioning
+**Admin**
 
-6. **OIDC login-initiation endpoint** (e.g., `GET|POST /lti/login`): validate params,
-   `FlaskOIDCLogin.redirect(target_link_uri)`; keep parity with `lti_error` handling.
-7. **Launch callback endpoint** (e.g., `POST /lti/launch`): `FlaskMessageLaunch` validation,
-    port `_validate_launch()` checks (required claims, name/email) onto 1.3 claims, and map roles
-    from role URIs (Q3); tolerate optional service claims and keep them available in validated
-    launch data without treating their endpoints as registration-wide values (Decision 6).
-8. **Provisioning**: `ext_id = "{registration_id}_{sub}"`, `sub` required, email dropped from
-   the key (Decision 5); `get_or_create_lti_class` keyed on the new registration; preserve
-   `query_tokens=0` default and per-registration `llm_api_key`/`model_id`.
-
-### Phase 3 — Deep linking
-
-9. **Deep-link launch detection** (`is_deep_link_launch()`) on the launch endpoint; instructor-only
-   gate as today.
-10. **Content-select page rework**: reuse `_lti_select_options()` / `lti_content_select.html`
-    content-item construction, submitting via a **signed JWT** to `deep_link_return_url`.
-11. **Saved deep-link launches**: resolve saved-link params (Q2) inside the 1.3 launch flow via
-    `_resolve_deep_link()`, preserving fallback-flash behavior on unresolvable links.
-12. Verify components' `ConfigShareLink.render_url(...)` URLs work as 1.3 `target_link_uri`
-    values (absolute URLs, query args preserved through the LMS round-trip).
-
-### Phase 4 — Admin UI
-
-13. **Registration form** (`src/gened/admin/consumers.py` + templates): new registration fields,
-    key generation/JWKS URL display, deletion guards (`classes_lti` check) and "edit in place,
-    don't delete-and-recreate" guidance (Decision 5), and per-LMS setup instructions (Decision 7).
-14. Replace/augment `reload_consumers()` with the DB-backed `ToolConf`.
-
-### Phase 5 — Tests
-
-15. **Test platform harness**: generate ID-token JWTs signed with a test RSA keypair, simulate the
-    OIDC redirect → `form_post` callback, and cover:
-    - 1.3 auth failures (unknown issuer/client_id, bad signature, expired token, nonce replay,
-      state mismatch),
-    - existing 1.1 coverage ported to 1.3 (roles, class provisioning/name updates, multi-user
-      isolation, content select, deep links + fallbacks/access denial).
-16. **Test data**: add 1.3 registration fixture + test keys in `tests/test_data.sql`. Keep 1.1
-    tests green until Phase 7.
-
-### Phase 6 — Docs
-
-17. Rewrite `lti_setup_canvas.md` and `lti_setup_moodle.md` for 1.3 registration flows (with
-    updated screenshots in `media/docs/`).
-18. Update admin-facing guidance and any privacy/DPIA docs that mention LTI data handling.
-
-### Phase 7 — Migration & 1.1 removal
-
-19. **Transition**: run 1.1 + 1.3 in parallel, document institution re-registration steps, and
-    announce deprecation date.
-20. **Remove 1.1**: delete `pylti` usage + dependency, `config.xml` template/route, 1.1 launch
-    code, unused `oauthlib` test usage, and obsolete 1.1 tests.
+- Show the values a school needs (config URL, login and launch URLs, and JWKS URL) with short per-LMS
+  instructions for where to enter them. Always give the JWKS URL, not a copy of the public key, which
+  would stop working if the key changed.
+- Save blank 1.3 fields as `NULL`, not empty strings, which would defeat the table's `CHECK` and `UNIQUE`
+  constraints.
+- `lti11_key` can't be edited after creation (as today), since existing users' 1.1 IDs contain it.
+- Block deletion of a registration that has classes (as today). Users need no check: row IDs are
+  never reused, so leftover external IDs are harmless.
+- Allow the client ID and endpoints to be edited: users and classes depend on the registration's row
+  ID, not on these. When a school re-creates its developer key, edit the client ID rather than adding
+  a new registration. Warn only against pointing a registration in use at a different LMS.
 
 ---
 
-## 13. Verification
+## 4. Implementation
 
-- Standard test/lint suite (`pytest`, `mypy`, `ruff check --fix`, `djlint src`).
-- Manual integration test against the **IMS reference tool** (`lti-ri.imsglobal.org`) and a
-  **Canvas sandbox** course before institutional rollout.
-- Confirm end-to-end: launch → login → provisioned user/class → content-select deep link →
-  saved-link re-launch → fallback behavior on bad links, plus nonce replay rejection.
+Tests are written within each phase, and the full suite stays green throughout.
 
-## 14. Risks & mitigations
+### Phase 1: Canvas trial
 
-| Risk | Mitigation |
-|---|---|
-| Library stalls / vulnerabilities | Pin `pylti1p3next~=2.0`; multi-maintainer org reduces risk; fork if needed (§4) |
-| Platform key rotation (D2L ~hourly) | Use a short cache lifetime for platform JWKS; verify caching behavior if D2L support is implemented (best-effort, §1) |
-| Per-platform quirks in the wild | "One issuer ~ many client-ids" config model; manual integration testing per LMS |
+Build a minimal, throwaway 1.3 launch. Check the basic flow first against the IMS reference tool
+(`lti-ri.imsglobal.org`), which needs no Canvas access. The rest needs a Canvas site where someone can
+create developer keys, with a course that already uses our 1.1 tool (likely a school's test site, with
+help from its Canvas admin). Arrange this access early, as it may take a while.
+
+**Confirm from the contents of a few real launches** (expected from Canvas's source, but hosted Canvas
+could differ):
+
+1. Context IDs match between 1.1 and 1.3 (Decision 2).
+2. The `lti1p1` claim arrives on migrated links, menu launches, picker launches, and picker-created
+   links, and its `user_id` matches the 1.1 one (Decision 3).
+3. Role URIs for instructors and TAs are as expected (Decision 7).
+
+**Find out by testing:**
+
+4. New-tab, iframe, and picker launches work, and Canvas opens picker-created links in a new tab
+   (Decision 8). Include Safari and other browsers that block third-party cookies, with both cookies
+   partitioned, and check that the page *after* the launch is still logged in (Decision 4).
+5. An existing 1.1 deep link launched through 1.3 keeps its query parameters (Decision 5).
+6. What happens to 1.1 links, and to a course-level 1.3 install, when a course is copied (affects how
+   long 1.1 stays in use, and whether instructors must reinstall each term).
+7. A course-level 1.3 install leaves other courses' 1.1 links alone, and `oauth_consumer_key` in the
+   `lti1p1` claim names the 1.1 key that the course was using, on menu and picker launches as well as
+   migrated links (Decisions 2 and 9).
+
+**If 1 or 2 fails, revisit Decisions 2 and 3 before continuing.** Finish the trial before starting
+Phase 3. Repeat the basic launch and deep-link checks on Moodle when a site is available, and before
+announcing Moodle support.
+
+### Phase 2: Schema, keys, and registration
+
+Can be developed alongside Phase 1, but don't run its migration in production until trial items 1 and 2
+are confirmed.
+
+1. Migration and schema: `consumers` → `lti_registrations` (rebuilt, since `lti_consumer` is
+   currently `NOT NULL`), the `classes_lti` rename, the `auth_external` key change, `lti_launches`,
+   and the signing-key table. Existing rows get `name` from their `lti_consumer` value. Row IDs
+   must be preserved.
+2. Update everything that uses `consumers`: `llm.py`, `classes.py`, `instructor.py`, `app_data.py`
+   (filter), `base.py` (startup check), `lti.py`, `admin/`, and the `data.py` files of
+   `code_queries`, `language_help`, `paper_ideas`, and `tutors`.
+   `reload_consumers()` must load only rows with both an `lti11_key` and a non-blank `lti11_secret`;
+   `pylti` would otherwise accept launches signed with an empty secret.
+3. Automatic key creation and `/lti/jwks.json`.
+4. Registration form with 1.3 fields, the Canvas presets, setup values and instructions, and the
+   editing/deletion guards.
+5. `/lti/config.json`.
+
+Test the migration against a populated database, including that existing 1.1 launches still find
+their classes and users.
+
+### Phase 3: Launches and accounts
+
+1. Add `pylti1p3next`, with DB-backed registration lookup and launch storage.
+2. `/lti/login` and `/lti/launch`, with validation, roles, and error messages.
+3. The check for launches belonging to another registration, then class lookup, user lookup, and
+   account linking.
+4. Partitioned session cookie in iframes.
+
+Test setup: a harness that signs ID tokens with a test RSA key and simulates the login redirect and
+launch POST, plus a 1.3 registration in `tests/test_data.sql`. Port the 1.1 tests for roles, class
+creation and renaming, and keeping users separate; keep the 1.1 versions until Phase 6.
+
+Test: unknown issuer or client ID, bad signature, expired token, reused nonce, state mismatch,
+missing cookie, missing claims, institution-only Instructor role, session cookie attributes inside and
+outside iframes, and mixed 1.1/1.3 launches (in either order) reaching the same class and, when the
+`lti1p1` claim is present, the same account. Also test that a launch naming another registration's 1.1
+key is refused and creates no class, user, or role, and that a completed ordinary launch leaves nothing
+in `lti_launches`.
+
+### Phase 4: Deep linking
+
+1. Picker launch, selection submission, and signed reply.
+2. Saved-link launches, including links created under 1.1, with today's fallback message for links
+   that can't be resolved.
+
+Port the existing 1.1 deep-link tests to 1.3. Also test picker submissions with an expired, reused,
+or unknown launch ID, or one issued to another user or class.
+
+### Phase 5: Docs and rollout
+
+1. Rewrite the Canvas and Moodle setup docs for both apps, with new screenshots. Say early on that
+   Canvas setup now needs a Canvas admin, and that admins not enrolled in a course will appear as
+   students.
+2. Advise schools on timing: an account-level install affects active courses immediately, so
+   installing between terms is simplest.
+   A school with several client IDs must install each one only in the courses that should use its LLM
+   key, never account-wide. To consolidate on one client ID, it must first finish its old courses and
+   remove their 1.1 tools.
+3. Review the privacy/DPIA docs for changes in LTI data handling.
+4. Try it with one school, then announce it more widely with a planned end date for 1.1.
+
+### Phase 6: Remove 1.1
+
+Start only when logs show no recent 1.1 launches; copied courses may keep some going.
+
+- Remove `pylti`, `PYLTI_CONFIG`, `reload_consumers()`, the 1.1 launch code, `config.xml`, account
+  linking, the check for launches belonging to another registration, and the 1.1 tests with their
+  `oauthlib` dependencies.
+- Drop the `lti11_` columns (needs a table rebuild, as `lti11_key` is `UNIQUE`) and the check that
+  at least one version is configured. Carry over the table's `sqlite_sequence` value: a rebuild
+  otherwise resets it to the highest surviving ID, and a deleted registration's ID could be reused,
+  matching one school's users to another's.
+- Keep rows for schools that never moved to 1.3, so their old classes still have an owner.
+- Keep `/lti/` working as a link identifier (Decision 5).
+
+---
+
+## 5. Verification
+
+- `pytest`, `mypy`, `ruff check --fix`, and `djlint src` after each phase.
+- Basic launch and deep linking against the IMS reference tool.
+- Before rollout, an end-to-end check on real Canvas and Moodle sites: launch, class and account
+  creation, picker, saved link, and the fallback for a broken link.
+
+## 6. Risks
+
+- **The Canvas assumptions are wrong:** tested first, in Phase 1.
+- **The library stalls or has a vulnerability:** pinned version, watch upstream, fork or fall back
+  to Authlib if necessary.
+- **Browsers restrict third-party cookies further:** new-tab launches are the default; Platform
+  Storage remains an option for the picker.
+
+## 7. References
+
+- [LTI 1.3 core](https://www.imsglobal.org/spec/lti/v1p3/)
+- [Deep Linking 2.0](https://www.imsglobal.org/spec/lti-dl/v2p0)
+- [LTI 1.1 → 1.3 migration guide](https://www.imsglobal.org/spec/lti/v1p3/migr)
+- [Canvas: launch overview](https://developerdocs.instructure.com/services/canvas/external-tools/lti/file.lti_launch_overview)
+- [Canvas: developer key configuration](https://developerdocs.instructure.com/services/canvas/external-tools/lti/file.lti_dev_key_config)
+- [Canvas: 1.1 → 1.3 migration](https://developerdocs.instructure.com/services/canvas/external-tools/lti/file.lti_1_1_to_1_3_migration)
+- [Canvas: migration checklist](https://documentation.instructure.com/doc/api/file.lti_1_3_development_and_migration_checklist.html)
+- [SameSite cookie recipes](https://web.dev/articles/samesite-cookie-recipes)
