@@ -5,6 +5,7 @@
 """Tests for tutors component serialization and data models."""
 
 import re
+from collections.abc import AsyncGenerator
 from typing import Any
 
 import msgspec
@@ -179,6 +180,46 @@ def test_chat_input_visibility(
     assert response.status_code == 200
     assert 'user_msg_1' in response.text  # existing messages are always visible
     assert ('<textarea' in response.text) == input_shown
+
+
+@pytest.mark.parametrize(("username", "password", "class_id", "chat_id"), [
+    ('testuser', 'testpassword', 3, 1),  # owner, but in a different class than the chat's
+    ('testuser', 'testpassword', 2, 2),  # instructor in the chat's class, not the owner
+    ('testadmin', 'testadminpassword', 2, 1),  # admin, not the owner
+    ('testuser2', 'testuser2password', None, 3),  # owner, but the chat has no class
+])
+def test_post_message_rejected(
+    app: Flask, client: AppClient, username: str, password: str, class_id: int | None, chat_id: int,
+) -> None:
+    """Users who can view a chat but not post to it are rejected before it is changed or sent to an LLM."""
+    client.login(username, password)
+    if class_id is not None:
+        client.get(f'/classes/switch/{class_id}')
+    assert client.get(f'/tutor/{chat_id}').status_code == 200  # viewing is allowed
+
+    # Any LLM call here would raise an exception (the OpenAI mock doesn't support streaming).
+    response = client.post('/tutor/post_message.sse', data={'id': chat_id, 'message': 'new_user_msg'})
+    assert response.status_code == 403
+
+    with app.app_context():
+        row = get_db().execute("SELECT chat_json FROM chats WHERE id=?", [chat_id]).fetchone()
+    assert 'new_user_msg' not in row['chat_json']
+
+
+def test_post_message_by_owner(app: Flask, instructor: AppClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A chat's owner can post to it from its class."""
+    async def mock_chat_round(*_args: Any) -> AsyncGenerator[str, None]:
+        yield 'mock response'
+
+    monkeypatch.setattr("components.tutors.chat.stream_chat_round", mock_chat_round)
+
+    response = instructor.post('/tutor/post_message.sse', data={'id': 1, 'message': 'new_user_msg'})
+    assert response.status_code == 200
+    assert response.text == 'mock response'
+
+    with app.app_context():
+        row = get_db().execute("SELECT chat_json FROM chats WHERE id=1").fetchone()
+    assert 'new_user_msg' in row['chat_json']
 
 
 def test_read_chat_with_analysis_from_database(app: Flask, client: AppClient) -> None:
