@@ -23,6 +23,7 @@ from . import (
     auth,
     classes,
     cli,
+    csrf,
     db,
     db_admin,
     demo,
@@ -190,7 +191,7 @@ class GenEdAppBuilder:
 
         # base config for all applications
         base_config = dict(
-            # Some simple/weak XSS/CSRF protection
+            # Some simple/weak XSS/CSRF protection (see csrf.py for the primary CSRF protection)
             SESSION_COOKIE_SECURE=True,
             SESSION_COOKIE_HTTPONLY=True,
             SESSION_COOKIE_SAMESITE='Lax',
@@ -328,6 +329,7 @@ class GenEdAppBuilder:
                 app.register_blueprint(bp)
 
         # initialize core modules with other setup needs
+        csrf.init_app(app)
         db.init_app(app)
         db_admin.init_app(app)
         docs.init_app(app, url_prefix='/docs')

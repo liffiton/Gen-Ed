@@ -33,6 +33,7 @@ from .component_registry import (
     get_component_config_table_by_name,
     get_share_link_by_key,
 )
+from .csrf import allow_cross_origin
 from .db import get_db
 
 bp = Blueprint('lti', __name__, template_folder='templates')
@@ -213,6 +214,7 @@ def _provision_lti_identity(launch: LTILaunchData) -> tuple[int, int]:
 # https://github.com/mitodl/pylti/blob/master/pylti/flask.py
 # https://github.com/mitodl/mit_lti_flask_sample
 @bp.route("/", methods=['GET', 'POST'])
+@allow_cross_origin  # launches are cross-site POSTs from the LMS, authenticated by OAuth signature
 @lti_flask(request='initial', error=lti_error)  # type: ignore[untyped-decorator]
 def lti_login(lti: LTI) -> Response:  # noqa: ARG001 (unused argument required by lti_flask decorator)
     launch = _validate_launch()
