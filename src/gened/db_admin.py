@@ -53,17 +53,20 @@ def backup_db(target: Path) -> None:
     db_output = target
     if encryption_key:
         db_output = db_output.with_suffix('.tmp')
-    tmp_db = sqlite3.connect(db_output)
-    with tmp_db:
-        db.backup(tmp_db)
-    tmp_db.close()
-
-    if encryption_key:
-        # Encrypt the backup
+    try:
+        tmp_db = sqlite3.connect(db_output)
         try:
-            encrypt_file(db_output, target)
+            with tmp_db:
+                db.backup(tmp_db)
         finally:
-            db_output.unlink()  # Clean up temp file
+            tmp_db.close()
+
+        if encryption_key:
+            encrypt_file(db_output, target)
+    finally:
+        if encryption_key:
+            # Never leave the unencrypted temp file behind, even if the backup fails
+            db_output.unlink(missing_ok=True)
 
 
 # Functions to be called at the end of init_db().

@@ -85,7 +85,10 @@ def get_db_file() -> Response:
                         mimetype='application/vnd.sqlite3',
                         as_attachment=True, download_name=dl_name)
     else:
-        db_backup_file = NamedTemporaryFile()  # noqa: SIM115 - can't use a context manager here b/c file object is needed after return and closed later
+        # Use the instance folder because the system temp folder may be too small
+        # (e.g., a RAM-backed tmpfs), and an encrypted backup temporarily needs
+        # space for two full copies of the database.
+        db_backup_file = NamedTemporaryFile(dir=current_app.instance_path)  # noqa: SIM115 - can't use a context manager here b/c file object is needed after return and closed later
         backup_db(Path(db_backup_file.name))
         if current_app.config.get('AGE_PUBLIC_KEY'):
             dl_name += '.age'
