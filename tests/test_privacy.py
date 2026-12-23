@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import re
-from importlib import resources
 from unittest.mock import MagicMock
 
 import pytest
@@ -189,23 +188,22 @@ def test_deletion_removes_responses_but_keeps_outcomes(app: Flask, delete_by: st
         assert gen_query_charts(Filters()) == charts_before
 
 
-def test_scrub_deleted_responses_migration(app: Flask) -> None:
-    """The migration scrubs already-deleted queries only, and can safely be re-run."""
-    script = resources.files('components.code_queries').joinpath(
-        'migrations/20261223--code_queries--scrub-deleted-responses.sql'
-    ).read_text(encoding='utf-8')
+def test_delete_user_ends_other_sessions(app: Flask) -> None:
+    """Deleting an account logs the user out everywhere, not just in the session that requested it."""
+    clients = [AppClient(app.test_client()) for _ in range(2)]
+    for client in clients:
+        client.login('testinstructor', 'testinstructorpassword')
+        assert client.get('/profile/').status_code == 200
 
+    response = clients[0].post('/profile/delete_data', data={'confirm_delete': 'DELETE'})
+    assert response.status_code == 302
     with app.app_context():
-        db = get_db()
-        deleted_ids = _insert_response_cases(user_id=-1, role_id=6)
-        others_sql = "SELECT * FROM code_queries WHERE user_id != -1 ORDER BY id"
-        others_before = [tuple(row) for row in db.execute(others_sql).fetchall()]
-        assert others_before
+        verify_row_count("users", "WHERE id = 13 AND delete_status = 'deleted'", [], 1, "User should be deleted")
 
-        for _ in range(2):
-            db.executescript(script)
-            _check_response_cases(deleted_ids)
-            assert [tuple(row) for row in db.execute(others_sql).fetchall()] == others_before
+    for client in clients:
+        response = client.get('/profile/')
+        assert response.status_code == 302
+        assert response.location.startswith('/auth/login?')
 
 
 def test_delete_user_data_unauthorized(app: Flask, client: AppClient) -> None:

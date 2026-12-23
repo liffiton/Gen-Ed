@@ -138,6 +138,8 @@ def _get_auth_from_session() -> AuthData:
     db = get_db()
 
     # Get user's data
+    # Deleted users keep a row in the table, but their sessions are no longer valid.
+    # (IS NOT, because delete_status can be null)
     user_row = db.execute("""
         SELECT
             users.display_name,
@@ -148,10 +150,11 @@ def _get_auth_from_session() -> AuthData:
         FROM users
         LEFT JOIN auth_providers ON auth_providers.id=users.auth_provider
         WHERE users.id=?
+          AND users.delete_status IS NOT 'deleted'
     """, [user_id]).fetchone()
 
     if not user_row:
-        # Fall through if user_id is not in database (deleted from DB?)
+        # User was deleted (or is not in the database); treat as not logged in
         return AuthData()
 
     # Collect auth data values
