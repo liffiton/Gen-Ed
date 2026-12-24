@@ -111,9 +111,9 @@ ignore = "T001,H021,H023,H024"
 
 [tool.mypy]
 files = [ "src/", "tests/" ]
-strict = "True"
+strict = true
 enable_error_code = "unreachable, deprecated, redundant-expr, possibly-undefined, truthy-bool, truthy-iterable"
-pretty = "True"
+pretty = true
 
 [tool.uv]
 exclude-newer = "1 week"
