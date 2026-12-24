@@ -134,12 +134,16 @@ def _user_activity_view_sql(activity_sources: list[tuple[str, str]]) -> str:
     """Build the SQL for ``v_user_activity``, with one row per eligible user.
 
     The CTE calculates each user's account creation time, latest activity across
-    component tables, latest role creation time, and latest class creation time.
-    The outer SELECT takes the latest of those four timestamps.
+    component tables, latest role creation time, latest class creation time, and
+    latest activity by anyone in a class the user created or actively instructs.
+    The outer SELECT takes the latest of those five timestamps.  The CTE is
+    MATERIALIZED because SQLite would otherwise re-run its subqueries for every
+    reference to their columns.
 
     ``activity_sources`` contains the registered component tables and their
     timestamp columns. Their timestamps are combined with ``UNION ALL`` and
-    ``MAX``; if there are no such sources, ``last_query_time`` is ``NULL``.
+    ``MAX``; if there are no such sources, ``last_query_time`` and
+    ``last_class_activity_time`` are ``NULL``.
     """
     if activity_sources:
         unions = " UNION ALL ".join(
@@ -147,12 +151,32 @@ def _user_activity_view_sql(activity_sources: list[tuple[str, str]]) -> str:
             for table_name, time_col in activity_sources
         )  # table and column names come from statically registered components
         last_query_time = f"(SELECT MAX(t) FROM ({unions}))"  # noqa: S608
+
+        # Start from the roles in each class, and look up their activity by role_id.
+        # CROSS JOIN makes SQLite keep that order; otherwise, it may choose to scan
+        # an entire activity table for every user.
+        class_ids = """
+            SELECT class_id FROM classes_user WHERE creator_user_id = users.id
+            UNION
+            SELECT class_id FROM roles WHERE user_id = users.id AND role = 'instructor' AND active
+        """
+        class_unions = " UNION ALL ".join(
+            f"""
+            SELECT activity.{time_col} AS t
+            FROM roles AS class_roles
+            CROSS JOIN {table_name} AS activity ON activity.role_id = class_roles.id
+            WHERE class_roles.class_id IN ({class_ids})
+            """  # noqa: S608
+            for table_name, time_col in activity_sources
+        )
+        last_class_activity_time = f"(SELECT MAX(t) FROM ({class_unions}))"  # noqa: S608
     else:
         last_query_time = "NULL"
+        last_class_activity_time = "NULL"
 
     return f"""
         CREATE VIEW v_user_activity AS
-        WITH activity_by_user AS (
+        WITH activity_by_user AS MATERIALIZED (
             SELECT
                 users.id,
                 users.display_name,
@@ -163,7 +187,8 @@ def _user_activity_view_sql(activity_sources: list[tuple[str, str]]) -> str:
                 CAST(users.created AS TEXT) AS created,
                 {last_query_time} AS last_query_time,
                 (SELECT MAX(roles.created) FROM roles WHERE roles.user_id=users.id) AS last_role_created_time,
-                (SELECT MAX(classes_user.created) FROM classes_user WHERE classes_user.creator_user_id=users.id) AS last_class_created_time
+                (SELECT MAX(classes_user.created) FROM classes_user WHERE classes_user.creator_user_id=users.id) AS last_class_created_time,
+                {last_class_activity_time} AS last_class_activity_time
             FROM users
             LEFT JOIN auth_providers ON auth_providers.id=users.auth_provider
             WHERE
@@ -178,7 +203,8 @@ def _user_activity_view_sql(activity_sources: list[tuple[str, str]]) -> str:
                 IFNULL(created, ''),
                 IFNULL(last_query_time, ''),
                 IFNULL(last_role_created_time, ''),
-                IFNULL(last_class_created_time, '')
+                IFNULL(last_class_created_time, ''),
+                IFNULL(last_class_activity_time, '')
             ) AS last_activity
         FROM activity_by_user
     """  # noqa: S608 -- table and column names come from statically registered components

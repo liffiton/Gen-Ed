@@ -10,6 +10,7 @@ import pytest
 from flask import Flask, url_for
 from oauthlib import oauth1
 
+from gened.data_deletion import delete_user_data
 from gened.db import get_db
 from gened.lti import reload_consumers
 from tests.conftest import AppClient
@@ -280,6 +281,31 @@ def test_lti_instructor_and_students(client: AppClient) -> None:
     assert result.status_code == 200
     assert 'student_1_code' in result.text
     assert 'Invalid id.' not in result.text
+
+def test_lti_launch_after_class_closed(app: Flask, client: AppClient) -> None:
+    """Launching into a class that was closed when its last user was deleted creates a new class."""
+    lti = LTIConsumer('consumer.domain', 'seecrits1')
+    class_sql = "SELECT class_id FROM classes_lti WHERE lti_context_id='course54321'"
+
+    uri, headers, body = lti.generate_launch_request("Instructor")
+    client.post(uri, headers=headers, data=body)
+    with app.app_context():
+        db = get_db()
+        old_class_id = db.execute(class_sql).fetchone()['class_id']
+        user_id = db.execute("SELECT user_id FROM roles WHERE class_id=?", [old_class_id]).fetchone()['user_id']
+        delete_user_data(user_id)
+        assert db.execute(class_sql).fetchone() is None
+
+    uri, headers, body = lti.generate_launch_request("Instructor")
+    client.post(uri, headers=headers, data=body)
+    with app.app_context():
+        db = get_db()
+        new_class_id = db.execute(class_sql).fetchone()['class_id']
+        assert new_class_id != old_class_id
+        old_class = db.execute("SELECT name, enabled FROM classes WHERE id=?", [old_class_id]).fetchone()
+        assert old_class['name'] == '[deleted]'
+        assert not old_class['enabled']
+
 
 def test_lti_config_xml_available(client: AppClient) -> None:
     result = client.get('/lti/config.xml')

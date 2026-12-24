@@ -64,20 +64,6 @@ def test_delete_user_data_full_process(app: Flask, instructor: AppClient) -> Non
     # Perform deletion with proper confirmation
     response = instructor.post('/profile/delete_data', data={'confirm_delete': 'DELETE'})
     assert response.status_code == 302
-    assert response.location == "/profile/"  # redirect to profile because we have a user-created class
-    response = instructor.get('/profile/')
-    assert b"You must delete all classes you created before deleting your data." in response.data
-
-    # Delete the classes so user deletion can proceed
-    instructor.post('/instructor/class/delete', data={'class_id': 2, 'confirm_delete': 'DELETE'})
-    instructor.get('/classes/switch/3')
-    instructor.post('/instructor/class/delete', data={'class_id': 3, 'confirm_delete': 'DELETE'})
-    instructor.get('/classes/switch/4')
-    instructor.post('/instructor/class/delete', data={'class_id': 4, 'confirm_delete': 'DELETE'})
-
-    # Perform deletion with proper confirmation
-    response = instructor.post('/profile/delete_data', data={'confirm_delete': 'DELETE'})
-    assert response.status_code == 302
     assert response.location == "/auth/login"  # redirect to login because user was successfully deleted
 
     # Verify final state of all affected tables
@@ -455,3 +441,180 @@ def test_anonymize_user_full_process(app: Flask, client: AppClient, mock_oauth_p
         assert user['is_tester'] == initial_user['is_tester']
         assert user['query_tokens'] == initial_user['query_tokens']
         assert user['last_class_id'] == initial_user['last_class_id']
+
+
+def _add_custom_model(owner_id: int) -> int:
+    db = get_db()
+    cur = db.execute("INSERT INTO models (provider_id, shortname, model, active, owner_id) VALUES (1, 'custom', 'custom', 1, ?)", [owner_id])
+    assert cur.lastrowid is not None
+    return cur.lastrowid
+
+
+def test_delete_creator_preserves_others_data(app: Flask, instructor: AppClient) -> None:
+    """Deleting a class creator removes their data but leaves the class and other users' data intact."""
+    with app.app_context():
+        db = get_db()
+        # Class 2 was created by testuser (11) and has other users (12, 13).
+        model_id = _add_custom_model(11)
+        db.execute("UPDATE classes_user SET model_id=?, link_reg_expires='9999-12-31' WHERE class_id=2", [model_id])
+        db.commit()
+        # Exclude the deleted user's own rows by role, as those rows are kept but reassigned to user -1.
+        own_roles = [row['id'] for row in db.execute("SELECT id FROM roles WHERE user_id=11")]
+        role_ids = ",".join(str(role_id) for role_id in own_roles)
+        queries = [
+            f"SELECT * FROM code_queries WHERE role_id NOT IN ({role_ids}) ORDER BY id",
+            f"SELECT * FROM chats WHERE role_id NOT IN ({role_ids}) ORDER BY id",
+            f"SELECT * FROM roles WHERE id NOT IN ({role_ids}) ORDER BY id",
+            "SELECT * FROM config_items WHERE class_id=2 ORDER BY id",
+        ]
+        before = [[tuple(row) for row in db.execute(sql)] for sql in queries]
+        assert all(before)
+
+    page = instructor.get('/profile/')
+    assert "will stop working" in page.text
+
+    response = instructor.post('/profile/delete_data', data={'confirm_delete': 'DELETE'})
+    assert response.location == "/auth/login"
+
+    with app.app_context():
+        db = get_db()
+        after = [[tuple(row) for row in db.execute(sql)] for sql in queries]
+        assert after == before
+
+        class_row = db.execute("SELECT * FROM classes WHERE id=2").fetchone()
+        assert class_row['name'] == 'USER001'
+        assert class_row['enabled']
+
+        user_class = db.execute("SELECT * FROM classes_user WHERE class_id=2").fetchone()
+        assert user_class['creator_user_id'] == -1
+        assert not user_class['llm_api_key']
+        assert str(user_class['link_reg_expires']) == '0001-01-01'
+        assert user_class['link_key'] == 'v1.reg_disabled'  # link still works for existing users
+        verify_row_count("models", "WHERE id=?", [model_id], 0, "Custom model should be deleted")
+        model = db.execute("SELECT scope FROM models WHERE id=?", [user_class['model_id']]).fetchone()
+        assert model['scope'] == 'system'
+
+        # Classes 3 and 4 had no other users, so they are closed.
+        for class_id in (3, 4):
+            closed = db.execute("SELECT * FROM classes WHERE id=?", [class_id]).fetchone()
+            assert closed['name'] == '[deleted]'
+            assert not closed['enabled']
+            verify_row_count("classes_user", "WHERE class_id=?", [class_id], 0, "User class entry should be deleted")
+            verify_row_count("config_items", "WHERE class_id=? AND config != '{}'", [class_id], 0, "Configs should be cleared")
+
+        # Another class's creator is unaffected.
+        verify_row_count("classes_user", "WHERE creator_user_id=15 AND llm_api_key='nope'", [], 4, "Other creators' classes should be unchanged")
+
+
+def test_remaining_user_after_creator_deleted(app: Flask, client: AppClient) -> None:
+    """A user remaining in a class whose creator was deleted can view their data but not submit queries."""
+    with app.app_context():
+        delete_user_data(11)
+
+    client.login('testinstructor', 'testinstructorpassword')
+    client.get('/classes/switch/2')
+    assert 'USER001' in client.get('/profile/').text
+    assert 'issue11' in client.get('/profile/data/').text
+    assert client.get('/help/view/5').status_code == 200
+
+    response = client.post('/help/request', data={'code': 'x', 'error': 'x', 'issue': 'new issue'})
+    assert response.status_code != 302
+    with app.app_context():
+        verify_row_count("code_queries", "WHERE issue='new issue'", [], 0, "No query should be recorded")
+
+
+def test_custom_model_used_in_another_users_class(app: Flask) -> None:
+    """An owner of a custom model can be deleted even if a class they did not create uses it."""
+    with app.app_context():
+        db = get_db()
+        model_id = _add_custom_model(12)
+        db.execute("UPDATE classes_user SET model_id=? WHERE class_id=6", [model_id])
+        db.commit()
+
+        delete_user_data(12)
+
+        row = db.execute("SELECT * FROM classes_user WHERE class_id=6").fetchone()
+        assert row['model_id'] != model_id
+        assert row['creator_user_id'] == 15
+        assert not row['llm_api_key']  # must not be sent to the new model's provider
+
+
+@pytest.mark.parametrize(('class_id', 'user_ids'), [
+    (1, [23, 21, 22]),  # LTI class; instructor deleted first, student last
+    (1, [21, 22, 23]),  # LTI class; instructor last
+    (2, [11, 12, 13]),  # user-created class; creator first
+    (2, [13, 12, 11]),  # user-created class; creator last
+])
+def test_class_closed_when_last_user_deleted(app: Flask, class_id: int, user_ids: list[int]) -> None:
+    """A class stays in place until its last user is deleted, regardless of class type or roles."""
+    link_table = 'classes_lti' if class_id == 1 else 'classes_user'
+    with app.app_context():
+        db = get_db()
+        # Deactivated users still count as users.
+        db.execute("UPDATE roles SET active=0 WHERE class_id=? AND user_id=?", [class_id, user_ids[-1]])
+        db.commit()
+        name = db.execute("SELECT name FROM classes WHERE id=?", [class_id]).fetchone()['name']
+
+        for user_id in user_ids[:-1]:
+            delete_user_data(user_id)
+            verify_row_count("classes", "WHERE id=? AND name=? AND enabled", [class_id, name], 1, "Class should remain")
+            verify_row_count("config_items", "WHERE class_id=? AND config='{}'", [class_id], 0, "Configs should remain")
+            verify_row_count(link_table, "WHERE class_id=?", [class_id], 1, "Class link should remain")
+
+        delete_user_data(user_ids[-1])
+        verify_row_count("classes", "WHERE id=? AND name='[deleted]' AND NOT enabled", [class_id], 1, "Class should be closed")
+        verify_row_count("config_items", "WHERE class_id=? AND config != '{}'", [class_id], 0, "Configs should be cleared")
+        verify_row_count(link_table, "WHERE class_id=?", [class_id], 0, "Class link should be deleted")
+
+
+def test_failed_deletion_changes_nothing(app: Flask, monkeypatch: pytest.MonkeyPatch) -> None:
+    """User and class deletion are each a single transaction."""
+    def fail(_class_id: int) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr("gened.data_deletion.close_class", fail)
+    with app.app_context():
+        db = get_db()
+        before = list(db.iterdump())
+        for func, item_id in ((delete_user_data, 11), (delete_class_data, 2)):
+            with pytest.raises(RuntimeError):
+                func(item_id)
+            db.rollback()
+            assert list(db.iterdump()) == before
+
+
+def _make_all_inactive() -> None:
+    db = get_db()
+    old = '2010-01-01 00:00:00'
+    db.execute("UPDATE users SET created=?", [old])
+    db.execute("UPDATE roles SET created=?", [old])
+    db.execute("UPDATE classes_user SET created=?", [old])
+    db.execute("UPDATE code_queries SET query_time=?", [old])
+    db.execute("UPDATE chats SET chat_started=?", [old])
+
+
+def test_prune_users(app: Flask, client: AppClient) -> None:
+    """Pruning deletes inactive users, including class creators, and skips anyone who is not a candidate."""
+    with app.app_context():
+        db = get_db()
+        _make_all_inactive()
+        db.execute("UPDATE users SET delete_status='whitelisted' WHERE id=14")
+        # student activity in LTI class 1 also keeps its instructor (23) active
+        db.execute("UPDATE code_queries SET query_time=CURRENT_TIMESTAMP WHERE id=1")
+        db.commit()
+
+    client.login('testadmin', 'testadminpassword')
+    page = client.get('/admin/pruning/')
+    assert page.status_code == 200
+    assert "last activity in own classes" in page.text
+
+    # Includes active (21, 23), whitelisted (14), admin (12), and non-existent (999) users
+    user_ids = [11, 12, 13, 14, 15, 21, 22, 23, 999]
+    client.post('/admin/pruning/delete/', data={'confirm_delete': 'DELETE', 'user_ids': user_ids})
+
+    with app.app_context():
+        deleted = {row['id'] for row in get_db().execute("SELECT id FROM users WHERE delete_status='deleted'")}
+        assert deleted == {11, 13, 15, 22}
+        # admin is still in class 2, so it remains; classes 6-9 had no users besides their creator
+        verify_row_count("classes", "WHERE id=2 AND name='USER001'", [], 1, "Class with a user should remain")
+        verify_row_count("classes", "WHERE id IN (6, 7, 8, 9) AND name='[deleted]'", [], 4, "Empty classes should be closed")

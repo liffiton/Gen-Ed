@@ -105,6 +105,7 @@ CREATE TABLE classes_user (
     FOREIGN KEY(creator_user_id) REFERENCES users(id)
 );
 CREATE UNIQUE INDEX  classes_user_by_link_key ON classes_user(link_key);
+CREATE INDEX classes_user_by_creator_created ON classes_user(creator_user_id, created);
 
 -- Roles for users in classes
 CREATE TABLE roles (

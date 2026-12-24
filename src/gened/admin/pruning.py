@@ -19,7 +19,7 @@ from flask import (
 from markupsafe import Markup
 from werkzeug.wrappers.response import Response
 
-from gened.data_deletion import UserHasCreatedClassesError, delete_user_data
+from gened.data_deletion import delete_user_data
 from gened.db import get_db
 from gened.redir import safe_redirect
 from gened.tables import BoolCol, Col, DataTable, DataTableSpec, NumCol, UserCol
@@ -61,6 +61,7 @@ def get_candidates() -> tuple[list[Row], int]:
                 last_query_time AS "last query",
                 last_role_created_time AS "last role created",
                 last_class_created_time AS "last class created",
+                last_class_activity_time AS "last activity in own classes",
                 last_activity AS "last activity",
                 CAST(JULIANDAY(DATE('now')) - JULIANDAY(last_activity) AS INTEGER) AS "days since",
                 delete_status = 'whitelisted' AS "whitelist?"
@@ -99,7 +100,7 @@ def pruning_view() -> str:
     num_whitelisted = len(pruning_candidates) - num_candidates
 
     table_spec = DataTableSpec(
-        columns=[NumCol('id'), UserCol('user'), Col('user created'), Col('last query'), Col('last role created'), Col('last class created'), Col('last activity'), NumCol('days since'), BoolCol('whitelist?', url=url_for('.set_whitelist'), reload=True)],
+        columns=[NumCol('id'), UserCol('user'), Col('user created'), Col('last query'), Col('last role created'), Col('last class created'), Col('last activity in own classes'), Col('last activity'), NumCol('days since'), BoolCol('whitelist?', url=url_for('.set_whitelist'), reload=True)],
     )
     candidates = DataTable(display_name='Candidates', spec=table_spec, data=pruning_candidates)
 
@@ -129,28 +130,19 @@ def prune_users() -> Response:
 
     user_ids = [int(x) for x in request.form.getlist("user_ids")]
 
-    db = get_db()
+    # Get a fresh list of candidates to handle race conditions
+    # (e.g. a user was whitelisted or became active after page load).
+    candidates, _num_candidates = get_candidates()
+    prunable_ids = {row["id"] for row in candidates if not row["whitelist?"]}
 
     count = 0
     for user_id in user_ids:
-        # Check whitelist status before deleting to handle race conditions
-        # (e.g. user was whitelisted after page load).
-        user = db.execute("SELECT delete_status FROM users WHERE id = ?", [user_id]).fetchone()
-
-        if not user:
-            current_app.logger.warning(f"Skipped pruning of non-existent user {user_id}")
+        if user_id not in prunable_ids:
+            current_app.logger.warning(f"Skipped pruning of user {user_id}: not currently a candidate")
             continue
 
-        if user["delete_status"] == "whitelisted":
-            current_app.logger.warning(f"Skipped pruning of whitelisted user {user_id}")
-            continue
-
-        try:
-            delete_user_data(user_id)
-            count += 1
-        except UserHasCreatedClassesError:
-            current_app.logger.warning(f"Skipped pruning of class-owner user {user_id}")
-            continue
+        delete_user_data(user_id)
+        count += 1
 
     _invalidate_cached_pruning_count()
     flash(f"Successfully deleted {count} user(s)", "success")

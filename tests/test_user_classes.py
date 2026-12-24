@@ -7,6 +7,7 @@ import re
 import pytest
 from flask import Flask
 
+from gened.auth import get_auth
 from gened.class_config.access_links import AccessLink
 from gened.db import get_db
 from tests.conftest import AppClient
@@ -311,3 +312,41 @@ def test_nologin_key_regeneration_isolates_accounts(app: Flask) -> None:
 
     second_user_id = _get_latest_nologin_user_id(app)
     assert second_user_id != first_user_id, "New key should create a fresh nologin account"
+
+
+def test_nologin_user_can_return_after_creator_deleted(app: Flask) -> None:
+    """A no-login link is its user's only credential, so it must still reach their account
+    after the class creator is deleted, without allowing any new users in."""
+    instructor_client = AppClient(app.test_client())
+    instructor_client.login('testinstructor', 'testinstructorpassword')
+    _create_user_class(instructor_client, "Nologin Test Class")
+    instructor_client.post(
+        '/instructor/config/save/access',
+        data={
+            'class_enabled': 'on',
+            'is_user_class': 'true',
+            'link_reg_active': 'enabled',
+            'class_link_anon_login': 'on',
+            'save_access_form': '',
+        },
+        headers={'Referer': 'http://localhost/instructor/config'},
+    )
+    student_link = _get_link_path(app, "Nologin Test Class", counter=1)
+    unused_link = _get_link_path(app, "Nologin Test Class", counter=2)
+
+    AppClient(app.test_client()).get(student_link)
+    student_id = _get_latest_nologin_user_id(app)
+
+    instructor_client.post('/profile/delete_data', data={'confirm_delete': 'DELETE'})
+
+    # The student returns in a new session and reaches the same account
+    student_client = AppClient(app.test_client())
+    with student_client:
+        resp = student_client.get(student_link, follow_redirects=True)
+        assert "Nologin Test Class" in resp.text
+        assert get_auth().user_id == student_id
+
+    # An unused link does not create a new user
+    resp = AppClient(app.test_client()).get(unused_link)
+    assert "Registration is not active for this class." in resp.text
+    assert _get_latest_nologin_user_id(app) == student_id

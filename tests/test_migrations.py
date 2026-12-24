@@ -249,3 +249,57 @@ def test_context_strings_and_queries_are_unchanged(migration_app: Flask) -> None
         assert [row['ctx_str'] for row in referenced] == [
             CONTEXT_STRINGS[context_id - 1][1] for context_id in QUERY_CONTEXT_IDS
         ]
+
+
+def test_close_empty_classes(migration_app: Flask) -> None:
+    """Only classes that had users, all since deleted, are closed."""
+    filename = '20261223--close-empty-classes.sql'
+    # Class 1 (from the fixture) has no roles.
+    with migration_app.app_context():
+        db = get_db()
+        db.executescript("""
+            INSERT INTO classes (id, name) VALUES
+                (2, 'EMPTY-LTI'), (3, 'EMPTY-USER'), (4, 'MIXED'), (5, 'INACTIVE');
+            INSERT INTO consumers (id, lti_consumer, model_id) VALUES (1, 'consumer', 1);
+            INSERT INTO classes_lti (class_id, lti_consumer_id, lti_context_id) VALUES
+                (1, 1, 'ctx1'), (2, 1, 'ctx2'), (4, 1, 'ctx4');
+            INSERT INTO classes_user (class_id, llm_api_key, model_id, link_key, link_reg_expires, creator_user_id) VALUES
+                (3, 'key3', 1, 'link3', '0001-01-01', -1),
+                (5, 'key5', 1, 'link5', '0001-01-01', 1);
+            INSERT INTO roles (user_id, class_id, role, active) VALUES
+                (-1, 2, 'instructor', 0), (-1, 2, 'student', 0),
+                (-1, 3, 'instructor', 0),
+                (-1, 4, 'student', 0), (1, 4, 'instructor', 1),
+                (1, 5, 'instructor', 0);
+            INSERT INTO config_items (id, class_id, item_type, name, class_order, available, config) VALUES
+                (102, 2, 'context', 'ctx', 0, '0001-01-01', '{"name": "x"}'),
+                (103, 2, 'tutor', 'tutor', 0, '0001-01-01', '{"name": "x"}'),
+                (104, 4, 'tutor', 'tutor', 0, '0001-01-01', '{"name": "x"}');
+        """)
+        db.execute("UPDATE migrations SET succeeded = 1")
+        db.execute("DELETE FROM migrations WHERE filename = ?", [filename])
+        db.commit()
+
+        result = migration_app.test_cli_runner().invoke(args=['migrate', '--auto'])
+        assert result.exit_code == 0, result.output
+        assert filename in result.output
+
+    with migration_app.app_context():
+        db = get_db()
+        classes = [tuple(row) for row in db.execute("SELECT id, name, enabled FROM classes ORDER BY id")]
+        assert classes == [
+            (1, 'MIG101', 1),
+            (2, '[deleted]', 0),
+            (3, '[deleted]', 0),
+            (4, 'MIXED', 1),
+            (5, 'INACTIVE', 1),
+        ]
+        assert [row['class_id'] for row in db.execute("SELECT class_id FROM classes_lti ORDER BY class_id")] == [1, 4]
+        assert [row['class_id'] for row in db.execute("SELECT class_id FROM classes_user")] == [5]
+        items = [tuple(row) for row in db.execute("SELECT id, name, config FROM config_items WHERE id > 100 ORDER BY id")]
+        assert items == [
+            (102, '[deleted]102', '{}'),
+            (103, '[deleted]103', '{}'),
+            (104, 'tutor', '{"name": "x"}'),
+        ]
+        assert db.execute("SELECT COUNT(*) FROM roles").fetchone()[0] == 6
