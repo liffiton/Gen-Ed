@@ -323,6 +323,8 @@ async def stream_chat_round(llm: LLM, chat: ChatData) -> AsyncGenerator[str, Non
     if chat.mode == "guided":
         # Summarize/analyze the chat so far
         await _analyze_guided_chat(chat, llm)
+    elif chat.mode == "study_guide":
+        await _analyze_study_guide_chat(chat, llm)
 
 
 async def _analyze_guided_chat(chat_data: ChatData, llm: LLM) -> ChatData:
@@ -346,6 +348,26 @@ async def _analyze_guided_chat(chat_data: ChatData, llm: LLM) -> ChatData:
 
     return chat_data
 
+async def _analyze_study_guide_chat(chat_data: ChatData, llm: LLM) -> ChatData:
+    analyze_messages: list[ChatMessage] = [
+        *chat_data.openai_messages,
+        {'role': 'user', 'content': prompts.study_guide_analyze_tpl.render()},
+    ]
+    _analyze_response, analyze_response_txt = await llm.get_completion(
+        messages=analyze_messages,
+        extra_args={
+            'response_format': {'type': 'json_object'},
+        },
+    )
+    try:
+        analysis = msgspec.json.decode(analyze_response_txt, type=GuidedAnalysis)
+    except msgspec.DecodeError:
+        current_app.logger.warning(f"Invalid JSON response in _analyze_study_guide_chat: {analyze_response_txt}")
+    else:
+        chat_data.analysis = analysis
+        save_chat(chat_data)
+
+    return chat_data
 
 @bp.route("/progress/<int:chat_id>")
 def get_progress(chat_id: int) -> str:

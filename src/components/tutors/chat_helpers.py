@@ -82,8 +82,7 @@ def create_study_guide_chat(
         tikz_enabled=tikz_enabled,
     )
 
-    chat = _create_chat(topic, context_name=context_name, sys_prompt=sys_prompt, mode="inquiry")
-
+    chat = _create_chat(topic, context_name=context_name, sys_prompt=sys_prompt, mode="study_guide")
     if not skip_db:
         chat = _save_chat(chat)
 

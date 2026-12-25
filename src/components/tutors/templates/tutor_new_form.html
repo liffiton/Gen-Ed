@@ -109,9 +109,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 
         {% if study_guide_contexts is not none %}
         <h2 class="is-size-4">Study Guide</h2>
-        <p>Create a study guide by entering a topic and what you want to learn.</p>
-
         <form action="{{ url_for('tutors.new_study_guide') }}" method="post" x-data="{loading: false}" x-on:pageshow.window="loading = false" x-on:submit.debounce.10ms="loading = true">
+          <p>Enter a topic and what you want to be able to do. The tutor will find out what you already know and work through it with you.</p>
+
           {% if study_guide_contexts %}
           <div class="field is-horizontal">
             {% with contexts = study_guide_contexts %}
@@ -120,21 +120,44 @@ SPDX-License-Identifier: AGPL-3.0-only
           </div>
           {% endif %}
 
-          <div class="field">
-            <label class="label" for="study-topic">Topic:</label>
-            <div class="control">
-              <input class="input" type="text" name="topic" id="study-topic" required>
+          <div class="field is-horizontal">
+            <div class="field-label is-medium">
+              <label class="label" for="study_topic">Topic:</label>
+            </div>
+            <div class="field-body">
+              <div class="field">
+                <div class="control">
+                  <input class="input is-medium" name="topic" id="study_topic" required x-bind:disabled="loading">
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="field">
-            <label class="label" for="learning-goal">Learning Goal:</label>
-            <div class="control">
-              <textarea class="textarea" name="learning_goal" id="learning-goal" required></textarea>
+          <div class="field is-horizontal">
+            <div class="field-label is-normal">
+              <label class="label" for="learning_goal">Goal:</label>
+            </div>
+            <div class="field-body">
+              <div class="field">
+                <div class="control">
+                  <textarea class="textarea" name="learning_goal" id="learning_goal" rows="2" required x-bind:disabled="loading" placeholder="e.g., Be able to trace a recursive function by hand"></textarea>
+                </div>
+              </div>
             </div>
           </div>
 
-          <button class="button is-link" x-bind:class="loading ? 'is-loading' : ''" type="submit">Create Study Guide</button>
+          <div class="field is-horizontal">
+            <div class="field-label is-normal"><!-- spacing --></div>
+            <div class="field-body">
+              <div class="field">
+                <div class="control">
+                  <button class="button is-link" x-bind:class="loading ? 'is-loading' : ''" type="submit">
+                    Start
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </form>
         {% endif %}
 
