@@ -183,7 +183,7 @@ def test_lti_class_name_change(app: Flask, client: AppClient) -> None:
 
     role = "Student"
     internal_role = "student"
-    class_config = CLASS
+    class_config = CLASS.copy()
     uri, headers, body = lti.generate_launch_request(role, class_config=class_config)
 
     result = client.post(uri, headers=headers, data=body)

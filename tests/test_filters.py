@@ -67,7 +67,7 @@ def _render_with_timeout(text: str, timeout: float = 5.0) -> str:
     def _run() -> None:
         result.append(str(render_markdown(text)))
 
-    thread = threading.Thread(target=_run)
+    thread = threading.Thread(target=_run, daemon=True)  # daemon: a hung thread must not block pytest from exiting
     thread.start()
     thread.join(timeout)
     assert not thread.is_alive(), f"markdown rendering hung on input: {text!r}"

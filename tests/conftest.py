@@ -189,7 +189,7 @@ def mock_oauth_client() -> MagicMock:
     mock_oauth_client = MagicMock()
     mock_oauth_client.test_user = TEST_OAUTH_USER
     mock_oauth_client.authorize_access_token.return_value = {
-        'userinfo': TEST_OAUTH_USER
+        'userinfo': TEST_OAUTH_USER.copy(),  # tests may modify this
     }
     return mock_oauth_client
 
