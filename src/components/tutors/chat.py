@@ -214,16 +214,27 @@ def chat_interface(chat_id: int) -> str | Response:
 
     recent_chats = chats_data_source.get_user_data(limit=10)
 
-    auth = get_auth()
-    assert auth.user
-    is_owner = auth.user.id == chat_data.user_id
-    is_current_class = auth.cur_class is not None and auth.cur_class.class_id == chat_data.class_id
-    show_message_input = is_owner and is_current_class
+    return render_template("tutor_view.html", chat=chat_data, recent_chats=recent_chats, msg_input=can_post_to_chat(chat_data))
 
-    return render_template("tutor_view.html", chat=chat_data, recent_chats=recent_chats, msg_input=show_message_input)
+
+def can_post_to_chat(chat: ChatData) -> bool:
+    """ Check whether the current user may add messages to the given chat.
+
+    This is stricter than the read access checked in get_chat().  Only the
+    chat's owner may post, and only while the chat's class is their current
+    class, because the current class determines which LLM endpoint receives the
+    chat's contents (including its system prompt).
+    """
+    auth = get_auth()
+    is_owner = auth.user_id is not None and auth.user_id == chat.user_id
+    is_current_class = auth.cur_class is not None and auth.cur_class.class_id == chat.class_id
+    return is_owner and is_current_class and check_access(Access.CLASS_ENABLED)
 
 
 def get_chat(chat_id: int) -> ChatData:
+    """ Load a chat, checking only that the current user may *view* it.
+    Use can_post_to_chat() before modifying it or sending it to an LLM.
+    """
     chat_row = chats_data_source.get_row(chat_id)
 
     chat_json = chat_row['chat_json']
@@ -398,6 +409,10 @@ def new_message(llm: LLM) -> Response:
         chat = get_chat(chat_id)
     except DataAccessError:
         return Response("Invalid id.", 400, mimetype='text/plain')
+
+    if not can_post_to_chat(chat):
+        current_app.logger.warning("Rejecting chat message by user %d: not permitted to post to chat %d", get_auth().user_id, chat_id)
+        return Response("You can only post to your own chats, from the class they were created in.", 403, mimetype='text/plain')
 
     messages = chat.messages
 

@@ -197,21 +197,11 @@ def delete_class() -> Response:
         flash("Class deletion requires confirmation. Please type DELETE to confirm.", "warning")
         return safe_redirect(request.referrer, default_endpoint="profile.main")
 
-    db = get_db()
     cur_class = get_auth_class()
     class_id = cur_class.class_id
     assert str(class_id) == str(request.form.get('class_id'))
 
-    # Call application-specific data deletion handler(s)
     delete_class_data(class_id)
-
-    # Deactivate all roles and disable the class
-    db.execute("UPDATE roles SET user_id=-1, active = 0 WHERE class_id = ?", [class_id])
-    db.execute("UPDATE classes SET name='[deleted]', enabled = 0 WHERE id = ?", [class_id])
-    db.execute("DELETE FROM classes_lti WHERE class_id = ?", [class_id])
-    db.execute("DELETE FROM classes_user WHERE class_id = ?", [class_id])
-    db.execute("UPDATE users SET last_class_id=NULL WHERE last_class_id = ?", [class_id])
-    db.commit()
     flash("Class data has been deleted.", "success")
 
     switch_class(None)

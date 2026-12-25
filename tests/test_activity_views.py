@@ -16,7 +16,8 @@ LAST_ACTIVITY_INVARIANT = """
     SELECT id FROM v_user_activity
     WHERE last_activity != MAX(
         IFNULL(created, ''), IFNULL(last_query_time, ''),
-        IFNULL(last_role_created_time, ''), IFNULL(last_class_created_time, ''))
+        IFNULL(last_role_created_time, ''), IFNULL(last_class_created_time, ''),
+        IFNULL(last_class_activity_time, ''))
 """
 
 
@@ -58,8 +59,9 @@ def test_v_user_activity_aggregation(app: Flask) -> None:
         db.execute("UPDATE users SET created='2020-01-01 00:00:00' WHERE id=11")
         db.execute("UPDATE roles SET created='2020-01-02 00:00:00' WHERE user_id=11")
         db.execute("UPDATE classes_user SET created='2020-01-03 00:00:00' WHERE creator_user_id=11")
-        db.execute("UPDATE code_queries SET query_time='2020-01-04 00:00:00' WHERE user_id=11")
-        db.execute("UPDATE chats SET chat_started='2020-01-05 00:00:00' WHERE user_id=11")
+        # (for all users, as others' activity in this user's classes also counts)
+        db.execute("UPDATE code_queries SET query_time='2020-01-04 00:00:00'")
+        db.execute("UPDATE chats SET chat_started='2020-01-05 00:00:00'")
 
         # Now set one activity to be the latest
         latest_time = '2024-01-01 12:00:00'
@@ -88,6 +90,9 @@ def test_v_user_activity_last_activity_is_latest(app: Flask) -> None:
                 "UPDATE classes_user SET created=? WHERE class_id=? AND creator_user_id=11",
                 [created, class_id],
             )
+        # others' activity in this user's classes also counts, so make it older
+        db.execute("UPDATE code_queries SET query_time='2020-05-01 00:00:00' WHERE user_id != 11")
+        db.execute("UPDATE chats SET chat_started='2020-05-01 00:00:00' WHERE user_id != 11")
         db.execute("UPDATE code_queries SET query_time='2021-01-01 00:00:00' WHERE user_id=11 AND id=8")
         db.execute("UPDATE code_queries SET query_time='2021-02-01 00:00:00' WHERE user_id=11 AND id=9")
         db.execute("UPDATE chats SET chat_started='2022-01-01 00:00:00' WHERE user_id=11")
@@ -159,7 +164,7 @@ def test_v_user_activity_single_component(app: Flask) -> None:
         db.execute("UPDATE users SET created='2020-01-01 00:00:00' WHERE id=11")
         db.execute("UPDATE roles SET created='2020-02-01 00:00:00' WHERE user_id=11")
         db.execute("UPDATE classes_user SET created='2020-03-01 00:00:00' WHERE creator_user_id=11")
-        db.execute("UPDATE code_queries SET query_time='2021-01-01 00:00:00' WHERE user_id=11")
+        db.execute("UPDATE code_queries SET query_time='2021-01-01 00:00:00'")
         row = db.execute("SELECT * FROM v_user_activity WHERE id=11").fetchone()
         assert row is not None
         assert row['created'] == '2020-01-01 00:00:00'
@@ -192,3 +197,30 @@ def test_pruning_candidates_logic(app: Flask) -> None:
         candidate_ids = [row['id'] for row in candidates if not row['whitelist?']]
         assert 14 in candidate_ids
         assert 22 not in candidate_ids
+
+
+def test_v_user_activity_class_activity(app: Flask) -> None:
+    """Verify activity in a class counts for its creator and active instructors, but not its students."""
+    with app.app_context():
+        db = get_db()
+        old, new = '2020-01-01 00:00:00', '2024-01-01 00:00:00'
+        db.execute("UPDATE code_queries SET query_time=?", [old])
+        db.execute("UPDATE chats SET chat_started=?", [old])
+        db.execute("UPDATE code_queries SET query_time=? WHERE id=1", [new])  # user 21 in LTI class 1
+        db.execute("UPDATE chats SET chat_started=? WHERE id=2", [new])       # user 12 in class 2
+
+        def class_activity(user_id: int) -> str | None:
+            row = db.execute("SELECT last_class_activity_time AS t FROM v_user_activity WHERE id=?", [user_id]).fetchone()
+            assert row['t'] is None or isinstance(row['t'], str)
+            return row['t']
+
+        assert class_activity(23) == new   # LTI instructor
+        assert class_activity(11) == new   # creator
+        assert class_activity(22) is None  # student in class 1
+        assert class_activity(13) is None  # student in class 2
+        assert class_activity(15) is None  # creator of classes with no activity
+
+        # A deactivated instructor no longer counts, but a creator always does.
+        db.execute("UPDATE roles SET active=0 WHERE user_id IN (11, 23)")
+        assert class_activity(23) is None
+        assert class_activity(11) == new

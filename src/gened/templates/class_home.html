@@ -9,7 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 {% block body %}
 <section class="section">
   <div class="container">
-    {% if llm.tokens_remaining != None %}
+    {% if llm and llm.tokens_remaining != None %}
       <div class="notification is-size-5 mb-6">
         <strong>Using free queries:</strong>
         {{ llm.tokens_remaining }} queries remaining.
@@ -23,9 +23,11 @@ SPDX-License-Identifier: AGPL-3.0-only
         <h1 class="title is-2 has-text-light has-text-centered">
           {{ auth.cur_class.class_name }}
         </h1>
+        {% if auth.can_use_cur_class %}
         <p class="subtitle is-4 has-text-grey-light has-text-centered mt-2">
           Select a tool below to get started.
         </p>
+        {% endif %}
       </div>
     {% endif %}
 
@@ -56,7 +58,11 @@ SPDX-License-Identifier: AGPL-3.0-only
       {% endfor %}
     </div>
 
-    {% if not components %}
+    {% if not auth.can_use_cur_class %}
+      <div class="has-text-centered">
+        <a class="button is-link is-medium" href="{{ url_for('profile.view_data') }}">View your past work</a>
+      </div>
+    {% elif not components %}
       <div class="notification is-warning has-text-centered">
         <p class="is-size-5">There are no tools currently enabled for this class.</p>
         {% if auth.cur_class.role == 'instructor' %}

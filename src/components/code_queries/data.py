@@ -65,7 +65,7 @@ def gen_query_charts(filters: Filters) -> list[ChartData]:
         SELECT
             CAST(julianday() AS INTEGER) - CAST(julianday(code_queries.query_time) AS INTEGER) AS days_since,
             COUNT(code_queries.id) AS queries,
-            SUM(json_extract(code_queries.response_json, '$[0].error') IS NOT NULL) AS errors,
+            SUM(json_extract(code_queries.response_text, '$.error') IS NOT NULL) AS errors,
             SUM(json_extract(code_queries.response_text, '$.insufficient') IS NOT NULL) AS insufficient
             FROM code_queries
             JOIN users ON code_queries.user_id=users.id
@@ -150,57 +150,44 @@ queries_data_source = DataSource(
 )
 
 
+def _anonymize_queries(where_clause: str, where_params: list[int]) -> None:
+    """Remove all user-written and LLM-generated text from the selected queries.
+
+    Responses often quote or describe the user's input, so their text must be
+    removed as well.  The keys in response_text ('main', 'insufficient', 'error')
+    are kept to record each query's outcome for usage statistics.
+
+    where_clause must be a fixed string (never built from user input).
+    """
+    db = get_db()
+    db.execute(f"""
+        UPDATE code_queries
+        SET code = IIF(code IS NULL, NULL, '[deleted]'),
+            error = IIF(error IS NULL, NULL, '[deleted]'),
+            issue = '[deleted]',
+            context_name = '[deleted]',
+            context_string_id = NULL,
+            response_json = NULL,
+            response_text = CASE
+                WHEN json_valid(response_text)
+                THEN (SELECT json_group_object(key, '[deleted]') FROM json_each(response_text))
+            END,
+            user_id = -1
+        WHERE {where_clause}
+    """, where_params)  # noqa: S608 -- where_clause is a fixed string
+
+    _delete_orphaned_context_strings()
+
+
 class QueriesDeletionHandler:
     """Personal data deletion for the code_queries component."""
 
     @staticmethod
     def delete_user_data(user_id: int) -> None:
         """Delete/Anonymize personal data for a user while preserving non-personal data for analysis."""
-        db = get_db()
-
-        # Anonymize personal data in code_queries
-        db.execute("""
-            UPDATE code_queries
-            SET code = CASE
-                    WHEN code IS NOT NULL THEN '[deleted]'
-                    ELSE NULL
-                END,
-                error = CASE
-                    WHEN error IS NOT NULL THEN '[deleted]'
-                    ELSE NULL
-                END,
-                issue = '[deleted]',
-                context_name = '[deleted]',
-                context_string_id = NULL,
-                user_id = -1
-            WHERE user_id = ?
-        """, [user_id])
-
-        _delete_orphaned_context_strings()
+        _anonymize_queries("user_id = ?", [user_id])
 
     @staticmethod
     def delete_class_data(class_id: int) -> None:
         """Delete/Anonymize personal data for a class while preserving non-personal data for analysis."""
-        db = get_db()
-
-        # Anonymize personal data in code_queries
-        db.execute("""
-            UPDATE code_queries
-            SET code = CASE
-                    WHEN code IS NOT NULL THEN '[deleted]'
-                    ELSE NULL
-                END,
-                error = CASE
-                    WHEN error IS NOT NULL THEN '[deleted]'
-                    ELSE NULL
-                END,
-                issue = '[deleted]',
-                context_name = '[deleted]',
-                context_string_id = NULL,
-                user_id = -1
-            WHERE role_id IN (
-                SELECT id FROM roles WHERE class_id = ?
-            )
-        """, [class_id])
-
-        _delete_orphaned_context_strings()
+        _anonymize_queries("role_id IN (SELECT id FROM roles WHERE class_id = ?)", [class_id])

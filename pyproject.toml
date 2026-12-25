@@ -31,7 +31,7 @@ dependencies = [
     "markdown-it-py~=4.0",
     "msgspec~=0.22.0",
     "openai~=3.0",
-    "pylti@git+https://github.com/liffiton/pylti",
+    "pylti@git+https://github.com/liffiton/pylti@v0.8.1",
     "pyrage~=1.4.0",
     "python-dotenv~=1.2.0",
     "tzdata",  # Timezone data (needed on Windows; can make a difference on Linux)
@@ -111,9 +111,9 @@ ignore = "T001,H021,H023,H024"
 
 [tool.mypy]
 files = [ "src/", "tests/" ]
-strict = "True"
+strict = true
 enable_error_code = "unreachable, deprecated, redundant-expr, possibly-undefined, truthy-bool, truthy-iterable"
-pretty = "True"
+pretty = true
 
 [tool.uv]
 exclude-newer = "1 week"

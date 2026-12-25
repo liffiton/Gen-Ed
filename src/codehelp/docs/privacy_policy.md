@@ -6,7 +6,7 @@ category:  Privacy
 
 # Privacy Policy
 
-**Last updated December 28, 2024.**
+**Last updated December 23, 2026.**
 
 This privacy notice for CodeHelp ("we," "us," or "our") describes how and why we might collect, store, use, and/or share ("process") your information when you use CodeHelp (the "Service") at https://codehelp.app/ (the "Site").
 
@@ -51,7 +51,9 @@ Any user can delete their account and associated Usage Data from the profile pag
 
 Instructors can delete their classes and all associated Usage Data (including the Usage Data of any students within that class) from the configuration page for each class.  The data is deleted immediately and cannot be restored.
 
-We will delete your account and your Usage Data two years after your last activity (creating an account, submitting a query, or a student submitting a query in a class for which you are an instructor).
+We will delete your account and your Usage Data two years after your last activity (creating an account, joining or creating a class, submitting a query, or anyone submitting a query in a class that you created or for which you are an instructor).
+
+If you delete your account (or we delete it due to inactivity), any API keys you provided for classes you created are deleted, and those classes can no longer be used to submit queries.  The Usage Data of other users in those classes is not affected.  Class names and materials (such as contexts) remain until every user in the class has been deleted, and then they are deleted as well.  To remove them sooner, delete the class.
 
 
 ## GDPR Compliance

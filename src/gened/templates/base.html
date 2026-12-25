@@ -194,6 +194,17 @@ SPDX-License-Identifier: AGPL-3.0-only
     </div>
     {% endif %}
 
+    {% if auth.cur_class and not auth.cur_class.class_enabled %}
+    <div class="has-background-warning-light has-text-centered p-2">
+      This class is archived.
+      {% if auth.can_use_cur_class %}
+        Students cannot make new requests.
+      {% else %}
+        You can still view your past work, but you cannot make new requests.
+      {% endif %}
+    </div>
+    {% endif %}
+
     {% block second_nav %}{% endblock second_nav %}
 
     <main class="site-content">

@@ -182,20 +182,6 @@ def delete_data() -> Response:
     auth = get_auth()
     user_id = auth.user_id
     assert user_id is not None  # due to @login_required
-    db = get_db()
-
-    # Check if user has any classes they created
-    created_classes = db.execute("""
-        SELECT classes.name
-        FROM classes_user
-        JOIN classes ON classes_user.class_id = classes.id
-        WHERE creator_user_id = ?
-    """, [user_id]).fetchall()
-
-    if created_classes:
-        class_names = ", ".join(row['name'] for row in created_classes)
-        flash(f"You must delete all classes you created before deleting your data. Please delete these classes first: {class_names}", "danger")
-        return safe_redirect(request.referrer, default_endpoint="profile.main")
 
     delete_user_data(user_id)
 

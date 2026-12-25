@@ -24,6 +24,12 @@ bp = Blueprint('models', __name__, url_prefix="/models", template_folder='templa
 control_blueprint_access(bp, Access.LOGIN)
 
 
+def get_default_model_id() -> int | None:
+    """Return the ID of the default model for classes (the first active system model), or None if there is none."""
+    row = get_db().execute("SELECT id FROM models WHERE active AND scope='system' ORDER BY id ASC LIMIT 1").fetchone()
+    return row['id'] if row else None
+
+
 @bp.route("/new")
 def new_model() -> str:
     return render_template("models.html", model=None)

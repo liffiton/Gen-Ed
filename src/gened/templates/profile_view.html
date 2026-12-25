@@ -156,50 +156,45 @@ dl.profile dd { margin: 0; }
         <li>Delete all inputs you have made in any class</li>
         <li>Anonymize all of your usage data</li>
         <li>Delete this user</li>
+        <li>Clear and close any class in which you are the only user</li>
         <li>Log you out</li>
       </ul>
       {% if auth.user.auth_provider == 'lti' %}
         <p>This user was created using a link from an LMS.  If you access {{ config['APPLICATION_TITLE'] }} from your LMS <em>after</em> deleting your data here, that will create a new user separate from this one.</p>
       {% endif %}
-      <p>Type "DELETE" in the text box to confirm you want to delete your account.</p>
-      <p class="has-text-danger-dark"><strong class="has-text-danger-dark">Warning:</strong> Deleting your data cannot be undone.</p>
       {% if created_classes %}
-        <div class="notification is-danger">
-          <p><strong>Classes cannot be orphaned.</strong></p>
-          <p>Before you can delete your account, you must first delete all classes you have created:</p>
+        <div class="notification is-warning">
+          <p><strong>These classes you created will stop working for their students:</strong></p>
           <ul>
             {% for class in created_classes %}
               <li>{{ class.name }}</li>
             {% endfor %}
           </ul>
-          <p>This must be done manually, because it may require deleting other user's data.</p>
+          <p>Any API keys you provided for them will be removed, and no new users will be able to register.</p>
+          <p>If a class has other users, they will keep their own data, and the class name and any materials you created in it (e.g., contexts) will remain until all of its users are gone.  To remove those and <em>all</em> student data in a class, delete the class from its configuration page <em>before</em> deleting your account.</p>
         </div>
+      {% endif %}
+      <p>Type "DELETE" in the text box to confirm you want to delete your account.</p>
+      <p class="has-text-danger-dark"><strong class="has-text-danger-dark">Warning:</strong> Deleting your data cannot be undone.</p>
+      <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 1em;">
+        <form method="post" action="{{ url_for('profile.delete_data') }}" x-data="{ confirm_delete: '' }">
+          <div class="field is-grouped">
+            <div class="control">
+              <input class="input is-danger" type="text" name="confirm_delete" x-model="confirm_delete" placeholder="Type DELETE to confirm">
+            </div>
+            <div class="control">
+              <button type="submit" class="button is-danger" :disabled="confirm_delete !== 'DELETE'">
+                Delete Account
+              </button>
+            </div>
+          </div>
+        </form>
         <form method="dialog">
           <div class="control">
             <button class="button" type="submit">Cancel</button>
           </div>
         </form>
-      {% else %}
-        <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 1em;">
-          <form method="post" action="{{ url_for('profile.delete_data') }}" x-data="{ confirm_delete: '' }">
-            <div class="field is-grouped">
-              <div class="control">
-                <input class="input is-danger" type="text" name="confirm_delete" x-model="confirm_delete" placeholder="Type DELETE to confirm">
-              </div>
-              <div class="control">
-                <button type="submit" class="button is-danger" :disabled="confirm_delete !== 'DELETE'">
-                  Delete Account
-                </button>
-              </div>
-            </div>
-          </form>
-          <form method="dialog">
-            <div class="control">
-              <button class="button" type="submit">Cancel</button>
-            </div>
-          </form>
-        </div>
-      {% endif %}
+      </div>
     </div>
   </dialog>
 

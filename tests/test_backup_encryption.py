@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import platform
+import sqlite3
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
@@ -66,3 +67,22 @@ def test_backup_db_encryption(app: Flask) -> None:
             with backup_path.open('rb') as f:
                 header = f.read(6)
                 assert header == b'age-en'  # age encryption header
+
+
+@pytest.mark.skipif(platform.system() == "Windows", reason="db backups are not supported on Windows")
+def test_backup_db_failure_removes_unencrypted_file(app: Flask, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Test that a failure while copying the database leaves no unencrypted data behind"""
+    class FailingDB:
+        def backup(self, target: sqlite3.Connection) -> None:
+            target.execute("CREATE TABLE partial(x)")
+            target.commit()
+            assert (tmp_path / "backup.tmp").stat().st_size > 0
+            raise sqlite3.OperationalError
+
+    monkeypatch.setattr("gened.db_admin.get_db", FailingDB)
+    app.config['AGE_PUBLIC_KEY'] = TEST_SSH_PUBLIC_KEY
+
+    with app.app_context(), pytest.raises(sqlite3.OperationalError):
+        backup_db(tmp_path / "backup.db")
+
+    assert list(tmp_path.iterdir()) == []

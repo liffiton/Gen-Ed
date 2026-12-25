@@ -33,7 +33,8 @@ from .auth import get_auth, set_session_auth_class, set_session_auth_user
 from .class_config.access_links import AccessLink, v2_check_hash, v2_generate_new_key
 from .component_registry import get_navbar_components
 from .db import get_db
-from .llm import LLM, with_llm
+from .llm import LLM, ErrorResponse, with_llm
+from .models import get_default_model_id
 from .redir import safe_redirect_next
 
 bp = Blueprint('classes', __name__, template_folder='templates')
@@ -41,8 +42,16 @@ bp = Blueprint('classes', __name__, template_folder='templates')
 
 @bp.route("/home")
 @login_required
+def class_home() -> Response | str | ErrorResponse:
+    if not get_auth().can_use_cur_class:
+        # Archived class: no LLM access and no usable tools, but the page should still load.
+        return render_template("class_home.html", llm=None, components=[])
+
+    return _class_home_with_tools()  # type: ignore [call-arg]  # llm is provided by @with_llm
+
+
 @with_llm(spend_token=False)  # get information on the selected LLM, tokens remaining
-def class_home(llm: LLM) -> Response | str:
+def _class_home_with_tools(llm: LLM) -> Response | str:
     components = get_navbar_components()
 
     if len(components) == 1 and (endpoint := components[0].main_endpoint) is not None:
@@ -133,10 +142,7 @@ def create_user_class(user_id: int, class_name: str, llm_api_key: str | None = N
     cur = db.execute("INSERT INTO classes (name) VALUES (?)", [class_name])
     class_id = cur.lastrowid
     assert class_id is not None
-    # Get default model ID - first active system model
-    model_id = db.execute(
-        "SELECT id FROM models WHERE active AND scope='system' ORDER BY id ASC LIMIT 1"
-    ).fetchone()['id']
+    model_id = get_default_model_id()
 
     db.execute(
         "INSERT INTO classes_user (class_id, creator_user_id, link_key, llm_api_key, link_reg_expires, model_id) VALUES (?, ?, ?, ?, ?, ?)",
@@ -293,7 +299,8 @@ def access_class_v2(class_id: int, hash_val: str, counter: int | None = None) ->
 def _join_class(link: AccessLink, counter: int | None = None) -> str | Response:
     '''Join a class or just login/access it.
 
-    If the user already has a role in the class, just access it.
+    If the user already has a role in the class, just access it.  This includes
+    returning users of no-login links, who are identified by the link itself.
     Otherwise, check if the link and class are both enabled, and if so,
     add this user to the class.
     '''
@@ -319,6 +326,13 @@ def _join_class(link: AccessLink, counter: int | None = None) -> str | Response:
             flash("No-login links cannot be used when already logged in.", "warning")
             return render_template("error.html")
 
+    # no-login counter-based link: log in as its user, creating them only if registration is enabled
+    if (
+        auth.user is None and link.anon_login and counter is not None
+        and _activate_nologin_user(class_id, link.key, counter, allow_create=link.reg_state != 'disabled')
+    ):
+        return _enroll_and_switch(class_id)
+
     # no existing active role: for all other cases, we're registering,
     # so only proceed if registration is enabled
     if link.reg_state == 'disabled':
@@ -330,23 +344,15 @@ def _join_class(link: AccessLink, counter: int | None = None) -> str | Response:
         # so enroll them and switch to the class
         return _enroll_and_switch(class_id)
 
-    if link.anon_login and counter is not None:
-        # no-login counter-based link:
-        #  1) create new user if doesn't already exist
-        #  2) log session in as that user
-        #  3) enroll them and switch to the class
-        _activate_nologin_user(class_id, link.key, counter)
-        return _enroll_and_switch(class_id)
-    else:
-        # either normal login or normal anon registration;
-        # redir to login with the correct argument
-        flash(f"Please log in to access class '{link.class_name}'")
-        anon = 1 if link.anon_login else None
-        return redirect(url_for('auth.login', anon=anon, next=request.full_path))
+    # either normal login or normal anon registration;
+    # redir to login with the correct argument
+    flash(f"Please log in to access class '{link.class_name}'")
+    anon = 1 if link.anon_login else None
+    return redirect(url_for('auth.login', anon=anon, next=request.full_path))
 
 
-def _activate_nologin_user(class_id: int, link_key: str, counter: int) -> None:
-    """ Activate a nologin user, creating it first if needed.
+def _activate_nologin_user(class_id: int, link_key: str, counter: int, *, allow_create: bool) -> bool:
+    """ Log the session in as a nologin user, creating it first if needed and allowed.
 
     Derives a short hash from the link key so that regenerating the key
     produces fresh accounts rather than reconnecting to old ones.
@@ -359,6 +365,13 @@ def _activate_nologin_user(class_id: int, link_key: str, counter: int) -> None:
       the current v2 link key for the class, used to derive a key-specific hash
     counter: int
       counter to differentiate users within the class -- will be included in the username
+    allow_create : bool
+      whether to create the user if it does not already exist
+
+    Returns
+    -------
+    bool: True if the session is now logged in as the user.
+          False if the user does not exist and could not be created.
     """
     db = get_db()
     assert get_auth().user is None
@@ -373,6 +386,8 @@ def _activate_nologin_user(class_id: int, link_key: str, counter: int) -> None:
     user_row = db.execute("SELECT * FROM users WHERE auth_name=? AND auth_provider=?", [username, nologin_provider_id]).fetchone()
     if user_row:
         user_id = user_row['id']
+    elif not allow_create:
+        return False
     else:
         cur = db.execute("INSERT INTO users(auth_provider, auth_name, query_tokens) VALUES(?, ?, 0)", [nologin_provider_id, username])
         user_id = cur.lastrowid
@@ -380,6 +395,7 @@ def _activate_nologin_user(class_id: int, link_key: str, counter: int) -> None:
 
     assert user_id is not None
     set_session_auth_user(user_id)
+    return True
 
 
 def _enroll_and_switch(class_id: int) -> Response:

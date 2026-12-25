@@ -10,7 +10,9 @@ import pytest
 from flask import Flask, url_for
 from oauthlib import oauth1
 
+from gened.data_deletion import delete_user_data
 from gened.db import get_db
+from gened.lti import reload_consumers
 from tests.conftest import AppClient
 
 CLASS = {
@@ -32,7 +34,7 @@ class LTIConsumer:
         self.consumer_key = consumer_key
         self.consumer_secret = consumer_secret
 
-    def generate_launch_request(self, user_and_role: str, class_config: dict[str, str]=CLASS, *, message_type: str = "basic-lti-launch-request", context_id: str = "course54321", return_url: str | None = None, query: str = "") -> tuple[str, dict[str, str], str]:
+    def generate_launch_request(self, user_and_role: str, class_config: dict[str, str]=CLASS, *, message_type: str = "basic-lti-launch-request", context_id: str = "course54321", return_url: str | None = None, query: str = "", omit: tuple[str, ...] = ()) -> tuple[str, dict[str, str], str]:
         params = {
             "user_id": user_and_role,
             "roles": user_and_role,
@@ -49,6 +51,8 @@ class LTIConsumer:
         }
         if return_url is not None:
             params["content_item_return_url"] = return_url
+        for key in omit:
+            del params[key]
 
         headers = {'Content-Type': oauth1.rfc5849.CONTENT_TYPE_FORM_URLENCODED}
 
@@ -86,6 +90,22 @@ def test_lti_auth_failure(client: AppClient, consumer_key: str, consumer_secret:
     uri, headers, body = lti.generate_launch_request("Instructor")
     result = client.post(uri, headers=headers, data=body)
     assert result.text == "There was an LTI communication error"
+
+
+@pytest.mark.parametrize('stored_secret', ['', None])
+def test_lti_blank_secret_rejected(app: Flask, client: AppClient, stored_secret: str | None) -> None:
+    """ A consumer with a blank secret must not accept launches signed with an empty secret. """
+    with app.app_context():
+        db = get_db()
+        db.execute("UPDATE consumers SET lti_secret=? WHERE lti_consumer='consumer.domain'", [stored_secret])
+        db.commit()
+        reload_consumers()
+
+    lti = LTIConsumer('consumer.domain', '')
+    uri, headers, body = lti.generate_launch_request("Instructor")
+    result = client.post(uri, headers=headers, data=body)
+    assert result.text == "There was an LTI communication error"
+    assert client.get('/profile/').status_code == 302  # not logged in
 
 
 @pytest.mark.parametrize(('role', 'internal_role'), [
@@ -126,6 +146,35 @@ def test_lti_auth_success(app: Flask, client: AppClient, role: str, internal_rol
     assert USER['fullname'] in result.text
     assert USER['email'] in result.text
     assert f"{CLASS['label']} ({internal_role})" in result.text
+
+
+def test_lti_relaunch_does_not_inherit_previous_user(app: Flask, client: AppClient) -> None:
+    """ A launch omitting values must not pick them up from an earlier launch in the same session. """
+    lti = LTIConsumer('consumer.domain', 'seecrits1')
+    uri, headers, body = lti.generate_launch_request("Instructor")
+    assert client.post(uri, headers=headers, data=body).status_code == 302
+
+    # a different user launches without logging out; the LMS sends no email or roles
+    uri, headers, body = lti.generate_launch_request("other_user", omit=("lis_person_contact_email_primary", "roles"))
+    result = client.post(uri, headers=headers, data=body)
+    assert result.status_code == 302
+    with app.test_request_context():
+        assert result.location == url_for(app.config['DEFAULT_LOGIN_ENDPOINT'])
+
+    result = client.get('/profile/')
+    assert USER['email'] not in result.text
+    assert f"{CLASS['label']} (student)" in result.text
+    assert client.get('/instructor/config/').status_code == 403
+
+
+def test_lti_relaunch_requires_own_name_or_email(client: AppClient) -> None:
+    """ A launch with neither name nor email is rejected even if an earlier launch had both. """
+    lti = LTIConsumer('consumer.domain', 'seecrits1')
+    uri, headers, body = lti.generate_launch_request("Instructor")
+    assert client.post(uri, headers=headers, data=body).status_code == 302
+
+    uri, headers, body = lti.generate_launch_request("other_user", omit=("lis_person_contact_email_primary", "lis_person_name_full"))
+    assert client.post(uri, headers=headers, data=body).status_code == 400
 
 
 def test_lti_class_name_change(app: Flask, client: AppClient) -> None:
@@ -232,6 +281,31 @@ def test_lti_instructor_and_students(client: AppClient) -> None:
     assert result.status_code == 200
     assert 'student_1_code' in result.text
     assert 'Invalid id.' not in result.text
+
+def test_lti_launch_after_class_closed(app: Flask, client: AppClient) -> None:
+    """Launching into a class that was closed when its last user was deleted creates a new class."""
+    lti = LTIConsumer('consumer.domain', 'seecrits1')
+    class_sql = "SELECT class_id FROM classes_lti WHERE lti_context_id='course54321'"
+
+    uri, headers, body = lti.generate_launch_request("Instructor")
+    client.post(uri, headers=headers, data=body)
+    with app.app_context():
+        db = get_db()
+        old_class_id = db.execute(class_sql).fetchone()['class_id']
+        user_id = db.execute("SELECT user_id FROM roles WHERE class_id=?", [old_class_id]).fetchone()['user_id']
+        delete_user_data(user_id)
+        assert db.execute(class_sql).fetchone() is None
+
+    uri, headers, body = lti.generate_launch_request("Instructor")
+    client.post(uri, headers=headers, data=body)
+    with app.app_context():
+        db = get_db()
+        new_class_id = db.execute(class_sql).fetchone()['class_id']
+        assert new_class_id != old_class_id
+        old_class = db.execute("SELECT name, enabled FROM classes WHERE id=?", [old_class_id]).fetchone()
+        assert old_class['name'] == '[deleted]'
+        assert not old_class['enabled']
+
 
 def test_lti_config_xml_available(client: AppClient) -> None:
     result = client.get('/lti/config.xml')

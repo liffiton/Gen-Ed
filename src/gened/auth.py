@@ -77,6 +77,19 @@ class AuthData:
     def is_tester(self) -> bool:
         return bool(self.user and self.user.is_tester)
 
+    @property
+    def can_use_cur_class(self) -> bool:
+        """ Whether the user can make new requests (use LLMs) in their current class.
+            Archived/disabled classes are only usable by their instructors and admins.
+            Having no current class is also okay.
+        """
+        return (
+            self.cur_class is None
+            or self.cur_class.class_enabled
+            or self.cur_class.role == 'instructor'
+            or self.is_admin
+        )
+
 
 def _invalidate_g_auth() -> None:
     """ Ensure no auth data is cached in the g object.
@@ -125,6 +138,8 @@ def _get_auth_from_session() -> AuthData:
     db = get_db()
 
     # Get user's data
+    # Deleted users keep a row in the table, but their sessions are no longer valid.
+    # (IS NOT, because delete_status can be null)
     user_row = db.execute("""
         SELECT
             users.display_name,
@@ -135,10 +150,11 @@ def _get_auth_from_session() -> AuthData:
         FROM users
         LEFT JOIN auth_providers ON auth_providers.id=users.auth_provider
         WHERE users.id=?
+          AND users.delete_status IS NOT 'deleted'
     """, [user_id]).fetchone()
 
     if not user_row:
-        # Fall through if user_id is not in database (deleted from DB?)
+        # User was deleted (or is not in the database); treat as not logged in
         return AuthData()
 
     # Collect auth data values

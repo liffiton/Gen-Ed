@@ -155,6 +155,21 @@ used by `flask ... run`.  See [the Flask
 documentation](https://flask.palletsprojects.com/en/stable/deploying/) for
 production server options.
 
+If the application runs behind a reverse proxy that handles HTTPS (as most
+production deployments do), set `FLASK_APP_BEHIND_PROXY=1` in `.env`.  This
+tells the application to use the `X-Forwarded-*` headers from the proxy to
+determine its own public address.  Without it, the application generates
+`http://` links, and logins through 3rd party providers can fail.
+
+- Only use this setting if the application can *only* be reached through the
+  proxy.  Otherwise, users could connect directly and send false values in
+  those headers.
+- The setting assumes there is exactly one proxy in front of the application.
+- If you serve the application with Waitress, also run `waitress-serve` with
+  `--no-clear-untrusted-proxy-headers`.  By default, Waitress deletes these
+  headers before the application can read them.  (The container described below
+  already does this.)
+
 
 Deploying in a Container
 ------------------------

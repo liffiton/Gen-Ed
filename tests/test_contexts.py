@@ -9,7 +9,7 @@ from sqlite3 import Row
 import pytest
 from flask import Flask
 
-from components.learning_contexts.data import ITEM_TYPE as CONTEXT_ITEM_TYPE
+from components.learning_contexts import contexts_config_table
 from gened.db import get_db
 from tests.conftest import AppClient
 
@@ -17,7 +17,7 @@ from tests.conftest import AppClient
 def _get_context_by_name(app: Flask, name: str) -> Row:
     with app.app_context():
         db = get_db()
-        context: Row | None = db.execute("SELECT * FROM config_items WHERE item_type=? AND name = ?", [CONTEXT_ITEM_TYPE, name]).fetchone()
+        context: Row | None = db.execute("SELECT * FROM config_items WHERE item_type=? AND name = ?", [contexts_config_table.name, name]).fetchone()
         assert context is not None
         return context
 
@@ -64,7 +64,7 @@ def test_update_context_saves_changes_to_db(app: Flask, instructor: AppClient) -
 
     with app.app_context():
         db = get_db()
-        updated_context = db.execute("SELECT * FROM config_items WHERE item_type=? AND id = ?", (CONTEXT_ITEM_TYPE, context_id)).fetchone()
+        updated_context = db.execute("SELECT * FROM config_items WHERE item_type=? AND id = ?", (contexts_config_table.name, context_id)).fetchone()
         assert updated_context is not None
         assert updated_context['name'] == 'Updated Context'
         config = json.loads(updated_context['config'])
@@ -106,7 +106,7 @@ def test_delete_context_removes_from_db(app: Flask, instructor: AppClient) -> No
 
     with app.app_context():
         db = get_db()
-        deleted_context = db.execute("SELECT * FROM config_items WHERE item_type=? AND id = ?", (CONTEXT_ITEM_TYPE, context_id)).fetchone()
+        deleted_context = db.execute("SELECT * FROM config_items WHERE item_type=? AND id = ?", (contexts_config_table.name, context_id)).fetchone()
         assert deleted_context is None
 
 

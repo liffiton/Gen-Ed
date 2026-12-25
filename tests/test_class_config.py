@@ -8,7 +8,6 @@ import pytest
 from flask import Flask, session
 
 from components.learning_contexts.config_table import contexts_config_table
-from components.learning_contexts.data import ITEM_TYPE as CONTEXT_ITEM_TYPE
 from components.learning_contexts.model import ContextConfig
 from gened.auth import AUTH_SESSION_KEY
 from gened.class_config.types import ConfigShareLink, ConfigTable
@@ -49,7 +48,7 @@ def test_get_items_available_only_filters_by_date() -> None:
     db = get_db()
     db.execute(
         "INSERT INTO config_items (class_id, item_type, name, class_order, available, config) VALUES (?, ?, ?, ?, ?, ?)",
-        [2, CONTEXT_ITEM_TYPE, 'future_context', 10, '9999-12-31', '{"name":"future_context","details":"","guidance":"","avoid":""}'],
+        [2, contexts_config_table.name, 'future_context', 10, '9999-12-31', '{"name":"future_context","details":"","guidance":"","avoid":""}'],
     )
 
     # get_items() without filter should return 5
@@ -82,7 +81,7 @@ def test_get_item_by_name_returns_none_for_wrong_class() -> None:
     db = get_db()
     db.execute(
         "INSERT INTO config_items (class_id, item_type, name, class_order, available, config) VALUES (?, ?, ?, ?, ?, ?)",
-        [1, CONTEXT_ITEM_TYPE, 'class1_only', 0, '0001-01-01', '{"name":"class1_only","details":"","guidance":"","avoid":""}'],
+        [1, contexts_config_table.name, 'class1_only', 0, '0001-01-01', '{"name":"class1_only","details":"","guidance":"","avoid":""}'],
     )
 
     result = contexts_config_table.get_item_by_name('class1_only')

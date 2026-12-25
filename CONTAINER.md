@@ -40,7 +40,7 @@ On first run, the container will initialize the database. On every run, it appli
 
 ## Administration
 
-Create an admin user by passing a Flask command through the entrypoint:
+If the application is not already running, create an admin user by passing a Flask command through the entrypoint:
 
 ```bash
 podman run --rm \
@@ -51,13 +51,19 @@ podman run --rm \
 
 The entrypoint handles environment validation and database initialization, then executes the `flask` command. A generated password will be printed to the terminal.
 
+If the application is already running, run the command inside its container instead. (On SELinux systems, starting a second container with the `:Z` volume flag can cut off the running container's access to the instance directory.) For the systemd service described below:
+
+```bash
+podman exec systemd-codehelp flask newuser --admin username
+```
+
 Other flask commands can be executed in a similar way.  See `README.md` and the output of `flask --help` for more.
 
 ## Run in Production with a Systemd Quadlet
 
 Quadlets are the recommended way to manage Podman containers with systemd. These instructions create a rootless user-level service.
 
-> You'll also want a reverse proxy (Caddy, Traefik, etc.) handling HTTPS and forwarding to `127.0.0.1:8080`. If you do, set `FLASK_APP_BEHIND_PROXY=1` in `.env` so forwarded headers are respected.
+> You'll also want a reverse proxy to handle HTTPS. See [Reverse Proxy](#reverse-proxy) below.
 
 ### Create the Unit File
 
@@ -72,6 +78,9 @@ Create `~/.config/containers/systemd/codehelp.container`:
 [Unit]
 Description=CodeHelp Container
 After=network-online.target
+# give up if the service repeatedly fails to start
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Container]
 Image=localhost/gen-ed
@@ -87,6 +96,9 @@ UserNS=keep-id:uid=65534,gid=65534
 
 [Service]
 Restart=on-failure
+RestartSec=5
+# don't retry setup failures (see "Work in the Container" below)
+RestartPreventExitStatus=78
 
 [Install]
 WantedBy=default.target
@@ -104,15 +116,17 @@ sudo loginctl enable-linger $USER
 
 ### Manage the Service
 
+The service and container are named after the unit file: `codehelp.container` creates `codehelp.service`, which runs a container named `systemd-codehelp`.
+
 ```bash
 # Reload systemd to recognize the new quadlet
 systemctl --user daemon-reload
 
 # Start the service
-systemctl --user start gen-ed
+systemctl --user start codehelp
 
 # Check status
-systemctl --user status gen-ed
+systemctl --user status codehelp
 ```
 
 ### Updating
@@ -121,24 +135,72 @@ To deploy a new version, rebuild the image and restart the service:
 
 ```bash
 podman build -t gen-ed .
-systemctl --user restart gen-ed
-systemctl --user status gen-ed
+systemctl --user restart codehelp
+systemctl --user status codehelp
 ```
 
 ### Work in the Container
 
-To run commands inside the container (usually not necessary, but could be useful on a failed migration, for example):
-
-Find the running container's name.  It is probably something like `systemd-gen-ed`:
+To run commands inside the running container (usually not necessary), launch an interactive shell in it:
 
 ```bash
-podman ps
+podman exec -it systemd-codehelp /bin/bash
 ```
 
-Then launch an interactive shell inside the container:
+Flask commands like `flask --help` should work in that shell.
+
+If `FLASK_APP` or `FLASK_INSTANCE_PATH` is missing, or if database initialization or a migration fails, the container exits with status 78, and the service stays stopped rather than restarting. For other failures (e.g., a missing `SECRET_KEY`), systemd retries a few times before giving up. Once the problem is fixed, start the service again:
 
 ```bash
-podman exec -it <container-name> /bin/bash
+# Clear the failure count, in case systemd hit its restart limit
+systemctl --user reset-failed codehelp
+systemctl --user start codehelp
 ```
 
-Flask commands like `flask migrate` should work in that shell:
+If the container won't stay running (after a failed migration, for example), stop the service and launch a shell in a temporary container instead. This does not initialize the database, apply migrations, or start the server:
+
+```bash
+systemctl --user stop codehelp
+
+podman run --rm -it \
+    --env-file .env \
+    -v ./instance:/var/instance:Z \
+    gen-ed /bin/bash
+```
+
+After a failed migration, run `flask migrate` in that shell to see each migration's status and apply or retry them interactively. A backup of the database is saved in the instance directory's `backups/` folder before migrations are applied.
+
+The entrypoint creates a `.initialized` file in the instance directory once the database is initialized. If that file is missing but a database exists, initialization fails rather than overwriting the database. If you know the database is complete (e.g., it came from an existing non-container deployment), create the file and start the service again:
+
+```bash
+touch ./instance/.initialized
+```
+
+## Reverse Proxy
+
+In production, run a reverse proxy (Caddy, Traefik, etc.) on the same machine to handle HTTPS and forward requests to `http://127.0.0.1:8080`. Then set this in `.env` and restart the application:
+
+```
+FLASK_APP_BEHIND_PROXY=1
+```
+
+**Why this is needed:** The proxy connects to the application over plain HTTP, so the application can't see on its own that the user is visiting, for example, `https://codehelp.example.com`. The proxy passes that information along in `X-Forwarded-*` headers, and this setting tells the application to use them. Without it, the application generates `http://` links, and logins through Google, Microsoft, or GitHub can fail.
+
+**When it is safe:** Anyone can put false values in these headers, so the application must only receive requests that came through your proxy. The `127.0.0.1:` prefix in `PublishPort` ensures this by blocking connections from other machines. If you aren't using a proxy, leave the setting out.
+
+The setting assumes exactly one proxy. If requests pass through more than one (e.g., a CDN and then your own proxy), the application may see the wrong address or scheme.
+
+### Configure the Proxy
+
+The proxy must send the original hostname, scheme (`https`), and client address to the application. Caddy, lighttpd, and Traefik do this by default. nginx does not, so add these lines next to its `proxy_pass` directive:
+
+```nginx
+proxy_set_header Host              $host;
+proxy_set_header X-Forwarded-Host  $host;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-For   $remote_addr;
+```
+
+### Check the Setup
+
+As an instructor in any class, open its **Configure Class** page. The **Access/Join Link** shown there should start with `https://` and your site's hostname. If it starts with `http://`, check that `FLASK_APP_BEHIND_PROXY` is set and that the proxy sends `X-Forwarded-Proto`. If the hostname is wrong, check the proxy's `Host` and `X-Forwarded-Host` headers.
