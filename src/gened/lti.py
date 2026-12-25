@@ -213,7 +213,7 @@ def _provision_lti_identity(launch: LTILaunchData) -> tuple[int, int]:
 # Handles LTI 1.0/1.1 initial request / login
 # https://github.com/mitodl/pylti/blob/master/pylti/flask.py
 # https://github.com/mitodl/mit_lti_flask_sample
-@bp.route("/", methods=['GET', 'POST'])
+@bp.route("/", methods=['POST'])
 @allow_cross_origin  # launches are cross-site POSTs from the LMS, authenticated by OAuth signature
 @lti_flask(request='initial', error=lti_error)  # type: ignore[untyped-decorator]
 def lti_login(lti: LTI) -> Response:  # noqa: ARG001 (unused argument required by lti_flask decorator)
