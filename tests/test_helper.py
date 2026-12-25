@@ -46,7 +46,7 @@ def test_saved_context(client: AppClient, context_name: str) -> None:
     client.post('/help/request', data={'context': context_name, 'code': 'code', 'error': 'error', 'issue': 'issue'})
 
     response = client.get("/help/")
-    assert f"selected>{context_name}" in response.text
+    assert f"selected>{context_name}<" in response.text
 
 
 def test_context_description_shows_details_but_hides_avoid(client: AppClient) -> None:

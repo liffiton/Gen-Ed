@@ -72,25 +72,23 @@ def test_user_class_link_v1(
     _test_user_class_link(client, path, status, result)
 
 
-@pytest.mark.parametrize('class_id', [-1, 1, 4], ids=['invalid_id', 'lti_class', 'v1_only_class'])
-@pytest.mark.parametrize('hash_suffix', ['', 'XXX'], ids=['no_hash', 'bad_hash'])
+@pytest.mark.parametrize('class_id', [999, 1, 4], ids=['invalid_id', 'lti_class', 'v1_only_class'])
 @pytest.mark.parametrize('logged_in', [False, True], ids=['logged_out', 'logged_in'])
 def test_user_class_link_v2_invalid(
     client: AppClient,
     class_id: int,
-    hash_suffix: str,
     logged_in: bool,
 ) -> None:
     """Invalid v2 links always return 404 regardless of login state.
 
-    -1: nonexistent class ID
-     1: valid class but LTI (no classes_user row)
-     4: valid class but uses a v1 link key
+    999: nonexistent class ID
+      1: valid class but LTI (no classes_user row)
+      4: valid class but uses a v1 link key
     """
     if logged_in:
         client.login('testuser2', 'testuser2password')
 
-    path = f"/classes/access/{class_id}/{hash_suffix}"
+    path = f"/classes/access/{class_id}/XXX"
     _test_user_class_link(client, path, 404)
 
 

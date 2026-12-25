@@ -137,7 +137,7 @@ def test_user_in_instructor_class_or_not(instructor: AppClient) -> None:
     # assuming student with id 12 is present in the class
     response = instructor.get("/instructor/?user=12")
 
-    assert "testadmin" in response.text
+    assert "user = testadmin" in response.text  # the active filter (the name alone is always in the users table)
     assert response.status_code == 200
 
     # Assuming user 21 is not in class, return Bad Request Error

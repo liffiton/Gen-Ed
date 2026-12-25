@@ -101,30 +101,25 @@ COPY_URL = '/instructor/config/table/context/copy_from_course'
 
 def test_copy_from_course_copies_selected_items(instructor: AppClient, app: Flask) -> None:
     """Tests that copy_from_course copies only the selected items, renaming duplicates."""
+    # Copy one of the four contexts in class 2 into class 3, which has one context (default)
+    instructor.get('/classes/switch/3')
     response = instructor.post(
         COPY_URL,
-        data={'source_class_id': '3', 'selected_items': ['3']},
+        data={'source_class_id': '2', 'selected_items': ['2']},
         follow_redirects=True,
     )
     assert response.status_code == 200
-    assert "Successfully copied 1 item(s) from 'USER002'." in response.text
+    assert "Successfully copied 1 item(s) from 'USER001'." in response.text
 
-    # class 2 starts with 4 contexts (default, default1, default2, default3)
     with app.app_context():
         db = get_db()
         items = db.execute(
-            "SELECT name FROM config_items WHERE class_id=2 AND item_type='context' ORDER BY class_order, id"
+            "SELECT name, config FROM config_items WHERE class_id=3 AND item_type='context' ORDER BY class_order, id"
         ).fetchall()
-        source = db.execute("SELECT config FROM config_items WHERE id=3").fetchone()
-        copied = db.execute("SELECT config FROM config_items WHERE class_id=2 AND name='default (1)'").fetchone()
-    assert len(items) == 5
-    # 'default' already exists in class 2, so the copied item is renamed
-    assert items[-1]['name'] == 'default (1)'
-    assert source is not None
-    assert copied is not None
-    assert copied['config'] == source['config']
-    # The source config includes a details field, so this verifies it is copied too.
-    assert 'details3' in copied['config']
+        source = db.execute("SELECT config FROM config_items WHERE id=2").fetchone()
+    # 'default' already exists in class 3, so the copied item is renamed
+    assert [item['name'] for item in items] == ['default', 'default (1)']
+    assert items[1]['config'] == source['config']
 
 
 def test_copy_from_course_ignores_ids_not_in_source_course(instructor: AppClient, app: Flask) -> None:

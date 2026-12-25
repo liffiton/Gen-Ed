@@ -171,22 +171,16 @@ def test_newly_created_contexts_appear_on_config_page(instructor: AppClient) -> 
     assert 'default2' in response.text
     assert 'default3' in response.text
     assert 'Context 1' not in response.text
-    assert 'Context 2' not in response.text
-    assert 'Context 3' not in response.text
 
-    # Create a few new contexts
+    # Create a new context
     instructor.post('/instructor/config/table/context/create', data={'name': 'Context 1'})
-    instructor.post('/instructor/config/table/context/create', data={'name': 'Context 2'})
-    instructor.post('/instructor/config/table/context/create', data={'name': 'Context 3'})
 
     # Reload the config page
     response = instructor.get('/instructor/config/')
 
-    # Check that the new contexts are now displayed
+    # Check that the new context is now in the table's data (its name alone also appears in a flashed message)
     assert response.status_code == 200
-    assert 'Context 1' in response.text
-    assert 'Context 2' in response.text
-    assert 'Context 3' in response.text
+    assert '"name": "Context 1"' in response.text
 
 
 def test_context_edit_view(instructor: AppClient) -> None:

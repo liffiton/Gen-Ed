@@ -9,6 +9,7 @@ import codehelp
 from gened import llm
 from gened.base import DBMissingModelError
 from gened.db import get_db
+from gened.models import get_default_model_id
 from tests.conftest import AppClient
 
 
@@ -83,15 +84,7 @@ def test_model_used_in_class_creation(app: Flask, client: AppClient) -> None:
     )
     assert response.status_code == 302
 
-    # Check that the class was created with a valid active system model
+    # Check that the new class uses the default model
     with app.app_context():
-        db = get_db()
-        model = db.execute(
-            """SELECT classes_user.model_id, models.shortname
-               FROM classes_user
-               JOIN models ON classes_user.model_id = models.id
-               WHERE models.active AND models.scope='system'
-               ORDER BY classes_user.class_id DESC LIMIT 1"""
-        ).fetchone()
-        assert model is not None
-        assert model['shortname'] is not None
+        row = get_db().execute("SELECT model_id FROM classes_user ORDER BY class_id DESC LIMIT 1").fetchone()
+        assert row['model_id'] == get_default_model_id()

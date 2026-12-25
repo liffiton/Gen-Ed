@@ -60,6 +60,9 @@ def test_delete_user_data_full_process(app: Flask, instructor: AppClient) -> Non
         assert len(initial_chats) > 0, "Test data should include chats"
         initial_query_ids = [row['id'] for row in initial_queries]
         initial_chat_ids = [row['id'] for row in initial_chats]
+        # testuser is a local user; add an external auth entry to check that it is deleted
+        db.execute("INSERT INTO auth_external (user_id, auth_provider, ext_id) VALUES (?, 2, 'ext_id')", [user_id])
+        db.commit()
 
     # Perform deletion with proper confirmation
     response = instructor.post('/profile/delete_data', data={'confirm_delete': 'DELETE'})
@@ -78,9 +81,9 @@ def test_delete_user_data_full_process(app: Flask, instructor: AppClient) -> Non
         assert user['query_tokens'] == 0
         assert user['last_class_id'] is None
 
-        # Check roles
+        # Check roles (which are reassigned to the deleted user, -1)
         verify_row_count(
-            "roles", "WHERE user_id = ? AND active = 1", [user_id],
+            "roles", "WHERE user_id IN (?, -1) AND active = 1", [user_id],
             0, "No roles should be active"
         )
 
@@ -117,6 +120,7 @@ def test_delete_user_data_full_process(app: Flask, instructor: AppClient) -> Non
         # Verify each chat has been properly anonymized
         assert len(chats) == len(initial_chat_ids), "All original chats should still exist"
         for chat in chats:
+            assert chat['user_id'] == -1, f"Chat {chat['id']}: user_id should be -1"
             assert chat['chat_json'] == '{}', "Chat JSON should be empty"
 
 
@@ -292,6 +296,12 @@ def test_delete_class_full_process(app: Flask, instructor: AppClient) -> None:
             assert query['response_json'] is None, "Query response_json should be nulled"
             assert query['response_text'] == '{"main":"[deleted]"}', "Query response text should be deleted"
 
+        # Check chats anonymization (chats 1 and 2 are in class 2)
+        verify_row_count(
+            "chats", "WHERE id IN (1, 2) AND user_id = -1 AND chat_json = '{}'", [],
+            2, "Chats should be anonymized"
+        )
+
         # Check contexts anonymization
         contexts = db.execute("SELECT * FROM config_items WHERE item_type=? AND class_id = ?", [contexts_config_table.name, class_id]).fetchall()
         for context in contexts:
@@ -374,14 +384,14 @@ def test_anonymize_user_provider_restrictions(app: Flask, client: AppClient) -> 
         # Get original user data
         init_user = db.execute("SELECT * FROM users WHERE auth_name='testuser'").fetchone()
 
-        # Force-set current user as LTI user
-        db.execute("""
-            UPDATE auth_external
-            SET auth_provider = (SELECT id FROM auth_providers WHERE name = 'lti')
-            WHERE user_id = (SELECT id FROM users WHERE auth_name = 'testuser')
-        """)
-        db.commit()
+        # Not available to a local user
+        response = client.post('/profile/anonymize', follow_redirects=True)
+        assert response.status_code == 200
+        assert b"Account anonymization is only available to external, non-LTI accounts" in response.data
 
+        # Nor to an LTI user
+        db.execute("INSERT INTO auth_external (user_id, auth_provider, ext_id) VALUES (?, 2, 'ext_id')", [init_user['id']])
+        db.commit()
         response = client.post('/profile/anonymize', follow_redirects=True)
         assert response.status_code == 200
         assert b"Account anonymization is only available to external, non-LTI accounts" in response.data

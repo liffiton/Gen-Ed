@@ -4,21 +4,12 @@
 
 from datetime import datetime, timedelta
 
+import pytest
 from flask import Flask
 
 from gened.admin.pruning import get_candidates
 from gened.db import get_db
 from gened.db_admin import _user_activity_view_sql
-
-# users whose reported last_activity disagrees with the latest of their own
-# per-source times (any such row means the view is under-reporting activity)
-LAST_ACTIVITY_INVARIANT = """
-    SELECT id FROM v_user_activity
-    WHERE last_activity != MAX(
-        IFNULL(created, ''), IFNULL(last_query_time, ''),
-        IFNULL(last_role_created_time, ''), IFNULL(last_class_created_time, ''),
-        IFNULL(last_class_activity_time, ''))
-"""
 
 
 def test_v_user_items_content(app: Flask) -> None:
@@ -42,38 +33,30 @@ def test_v_user_items_content(app: Flask) -> None:
         assert row is not None
 
 
-def test_v_user_activity_aggregation(app: Flask) -> None:
-    """Verify that v_user_activity correctly identifies the last activity for a user."""
+@pytest.mark.parametrize('update_sql', [
+    "UPDATE users SET created=? WHERE id=11",
+    "UPDATE roles SET created=? WHERE id=4",
+    "UPDATE classes_user SET created=? WHERE class_id=2",
+    # without a role, the user's own activity does not also count as activity in their class
+    "UPDATE code_queries SET query_time=?, role_id=NULL WHERE id=8",
+    "UPDATE chats SET chat_started=?, role_id=NULL WHERE id=1",
+    # another user's query in a class created by user 11
+    "UPDATE code_queries SET query_time=? WHERE id=5",
+], ids=['account', 'role', 'class', 'query', 'chat', 'class_activity'])
+def test_v_user_activity_aggregation(app: Flask, update_sql: str) -> None:
+    """Verify that each source of activity, when it is the latest, sets last_activity."""
+    old, new = '2020-01-01 00:00:00', '2024-01-01 12:00:00'
     with app.app_context():
         db = get_db()
+        db.execute("UPDATE users SET created=?", [old])
+        db.execute("UPDATE roles SET created=?", [old])
+        db.execute("UPDATE classes_user SET created=?", [old])
+        db.execute("UPDATE code_queries SET query_time=?", [old])
+        db.execute("UPDATE chats SET chat_started=?", [old])
+        db.execute(update_sql, [new])
 
-        # testuser (id=11) has:
-        # - created: [now]
-        # - role created: [now]
-        # - class created: [now]
-        # - query (id=8, 9): [now]
-        # - chat (id=1): [now]
-
-        # Let's set some specific historical dates to verify aggregation
-        # We'll make everything old except one query
-        db.execute("UPDATE users SET created='2020-01-01 00:00:00' WHERE id=11")
-        db.execute("UPDATE roles SET created='2020-01-02 00:00:00' WHERE user_id=11")
-        db.execute("UPDATE classes_user SET created='2020-01-03 00:00:00' WHERE creator_user_id=11")
-        # (for all users, as others' activity in this user's classes also counts)
-        db.execute("UPDATE code_queries SET query_time='2020-01-04 00:00:00'")
-        db.execute("UPDATE chats SET chat_started='2020-01-05 00:00:00'")
-
-        # Now set one activity to be the latest
-        latest_time = '2024-01-01 12:00:00'
-        db.execute("UPDATE code_queries SET query_time=? WHERE id=8", [latest_time])
-        db.commit()
-
-        row = db.execute("SELECT * FROM v_user_activity WHERE id=11").fetchone()
-        assert row['created'] == '2020-01-01 00:00:00'
-        assert row['last_role_created_time'] == '2020-01-02 00:00:00'
-        assert row['last_class_created_time'] == '2020-01-03 00:00:00'
-        assert row['last_query_time'] == latest_time
-        assert row['last_activity'] == latest_time
+        row = db.execute("SELECT last_activity FROM v_user_activity WHERE id=11").fetchone()
+        assert row['last_activity'] == new
 
 
 def test_v_user_activity_last_activity_is_latest(app: Flask) -> None:
@@ -106,12 +89,9 @@ def test_v_user_activity_last_activity_is_latest(app: Flask) -> None:
         assert row['last_query_time'] == '2022-01-01 00:00:00'
         assert row['last_activity'] == '2022-01-01 00:00:00'
 
-        # last_activity must agree with the per-source times it is built from
-        assert db.execute(LAST_ACTIVITY_INVARIANT).fetchall() == []
 
-
-def test_v_user_activity_last_activity_matches_sources(app: Flask) -> None:
-    """Verify last_activity handles users with no activity, and stays consistent."""
+def test_v_user_activity_missing_sources(app: Flask) -> None:
+    """Verify last_activity handles users with no activity in some or all sources."""
     with app.app_context():
         db = get_db()
 
@@ -122,12 +102,6 @@ def test_v_user_activity_last_activity_matches_sources(app: Flask) -> None:
         db.execute("DELETE FROM chats WHERE user_id=22")
         db.execute("DELETE FROM roles WHERE user_id=22")
         db.execute("DELETE FROM classes_user WHERE creator_user_id=22")
-        # User 11 has distinct timestamps across all sources
-        db.execute("UPDATE users SET created='2020-01-01 00:00:00' WHERE id=11")
-        db.execute("UPDATE roles SET created='2020-02-01 00:00:00' WHERE user_id=11")
-        db.execute("UPDATE classes_user SET created='2020-03-01 00:00:00' WHERE creator_user_id=11")
-        db.execute("UPDATE code_queries SET query_time='2021-01-01 00:00:00' WHERE user_id=11")
-        db.execute("UPDATE chats SET chat_started='2022-01-01 00:00:00' WHERE user_id=11")
 
         # a user whose only recorded activity beyond account creation is a chat
         db.execute("UPDATE users SET created='2020-01-01 00:00:00' WHERE id=14")
@@ -142,9 +116,6 @@ def test_v_user_activity_last_activity_matches_sources(app: Flask) -> None:
 
         chat_only = db.execute("SELECT * FROM v_user_activity WHERE id=14").fetchone()
         assert chat_only['last_activity'] == '2022-06-01 00:00:00'
-
-        # and the invariant holds for every user, not just the ones set up above
-        assert db.execute(LAST_ACTIVITY_INVARIANT).fetchall() == []
 
 
 def test_v_user_activity_single_component(app: Flask) -> None:
@@ -185,10 +156,11 @@ def test_pruning_candidates_logic(app: Flask) -> None:
         db.execute("UPDATE users SET created='2010-01-01 00:00:00' WHERE id=14")
         db.execute("UPDATE chats SET chat_started=? WHERE user_id=14", [cutoff_date])
 
-        # User 22 (ltiuser2) - make them new (should not be a candidate)
-        now_date = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        db.execute("UPDATE users SET created=? WHERE id=22", [now_date])
-        db.execute("UPDATE code_queries SET query_time=? WHERE user_id=22", [now_date])
+        # User 22 (ltiuser2) - make them just inside the retention period (should not be a candidate)
+        recent_date = (datetime.now() - timedelta(days=retention_days - 1)).strftime('%Y-%m-%d %H:%M:%S')
+        db.execute("UPDATE users SET created=? WHERE id=22", [recent_date])
+        db.execute("UPDATE roles SET created=? WHERE user_id=22", [recent_date])
+        db.execute("UPDATE code_queries SET query_time=? WHERE user_id=22", [recent_date])
 
         db.commit()
 

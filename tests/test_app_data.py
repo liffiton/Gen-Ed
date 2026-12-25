@@ -115,8 +115,9 @@ def _make_mock_ds(mock_row: MagicMock) -> DataSource:
 
 def test_owner_views_own_query(client: AppClient) -> None:
     """Row owner can access their own data via the help view route."""
+    # testuser is also an instructor in the query's class, so don't switch to it:
+    # with no current class, only ownership grants access.
     client.login("testuser", "testpassword")
-    client.get("/classes/switch/2")
     response = client.get("/help/view/8")
 
     assert response.status_code == 200

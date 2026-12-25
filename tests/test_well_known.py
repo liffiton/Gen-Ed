@@ -45,13 +45,11 @@ def test_well_known_subdir(client: AppClient, app: Flask) -> None:
 def test_well_known_traversal(client: AppClient, app: Flask) -> None:
     """Test that path traversal attempts are blocked"""
     # Create a file in the instance directory (parent of .well-known)
+    # (.well-known must exist, or the path would not resolve even without any protection)
+    (Path(app.instance_path) / '.well-known').mkdir()
     secret_file = Path(app.instance_path) / 'secret.txt'
     secret_file.write_text('secret content')
 
     # Attempt to access the file through path traversal
     response = client.get('/.well-known/../secret.txt')
     assert response.status_code == 404
-
-    # Verify the file exists and is readable directly from disk
-    assert secret_file.exists()
-    assert secret_file.read_text() == 'secret content'

@@ -257,7 +257,7 @@ def test_read_chat_with_analysis_from_database(app: Flask, client: AppClient) ->
     assert 'Python Basics' in response.text
     # Verify analysis data is present
     assert 'Variables' in response.text
-    assert 'completed' in response.text
+    assert 'Completed' in response.text  # capitalized: the page's CSS always contains "completed"
 
 
 def test_read_chat_with_null_usages_from_database(app: Flask, client: AppClient) -> None:
@@ -319,11 +319,7 @@ def test_fmt_analysis_valid() -> None:
         ]
     }'''
     result = fmt_analysis(analysis_json)
-    # Should contain tags for each status
-    result_str = str(result)
-    assert "tag" in result_str
-    # Should not contain "parse error"
-    assert "parse error" not in result_str
+    assert "title='not started: 1&#13;in progress: 1&#13;completed: 2'" in str(result)
 
 
 def test_fmt_analysis_invalid_json(app: Flask) -> None:

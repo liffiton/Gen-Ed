@@ -40,6 +40,7 @@ def test_edit_consumer(client: AppClient) -> None:
     assert len(response.history) == 1  # one redirect
     assert response.request.path == '/admin/consumer/1'
     assert b"Consumer updated." in response.data
+    assert b"new_secret" in response.data
 
 
 def test_delete_consumer_with_dependencies(client: AppClient) -> None:
@@ -64,6 +65,7 @@ def test_delete_consumer_with_no_classes(client: AppClient) -> None:
     assert len(response.history) == 1  # one redirect
     assert response.request.path == '/admin/'
     assert "Consumer 'consumer.otherdomain' deleted." in response.text
+    assert response.text.count("consumer.otherdomain") == 1  # only in the message, not in the table
 
 
 def test_delete_consumer_invalid(client: AppClient) -> None:
