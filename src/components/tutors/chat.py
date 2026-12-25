@@ -39,7 +39,11 @@ from gened.llm import LLM, ChatMessage, with_llm
 
 from . import prompts
 from .chat_helpers import create_guided_chat, create_inquiry_chat
-from .data import chats_data_source, guided_tutor_config_table
+from .data import (
+    chats_data_source,
+    get_recent_chats,
+    guided_tutor_config_table,
+)
 from .data_types import ChatData, GuidedAnalysis, Usage
 
 MAX_MESSAGE_LEN = 10_000
@@ -98,7 +102,7 @@ def new_chat_form(class_id: int | None = None) -> Response | str:
     if not check_access(RequireComponent("tutors", "guided")):
         tutors = None  # don't display the form
 
-    recent_chats = chats_data_source.get_user_data(limit=10)
+    recent_chats = get_recent_chats()
 
     return render_template("tutor_new_form.html", contexts=contexts, tutors=tutors, recent_chats=recent_chats)
 
@@ -174,9 +178,33 @@ def chat_interface(chat_id: int) -> str | Response:
     except DataAccessError:
         abort(400, "Invalid id.")
 
-    recent_chats = chats_data_source.get_user_data(limit=10)
+    is_owner = _is_owner(chat_data)
 
-    return render_template("tutor_view.html", chat=chat_data, recent_chats=recent_chats, msg_input=can_post_to_chat(chat_data))
+    # The sidebar lists the current user's own chats, so it is only shown with their own chats.
+    recent_chats = get_recent_chats() if is_owner else []
+
+    # Explain to the owner why they can't post if they are not in the chat's class.
+    # (If they are but still can't post, the class is archived, and base.html says so.)
+    show_class_notice = is_owner and not _in_chat_class(chat_data)
+
+    return render_template(
+        "tutor_view.html",
+        chat=chat_data,
+        is_owner=is_owner,
+        show_class_notice=show_class_notice,
+        recent_chats=recent_chats,
+        can_post=can_post_to_chat(chat_data),
+    )
+
+
+def _is_owner(chat: ChatData) -> bool:
+    return get_auth().user_id == chat.user_id
+
+
+def _in_chat_class(chat: ChatData) -> bool:
+    auth = get_auth()
+    # Without the None check, a chat with no class would match a user with no current class.
+    return auth.cur_class is not None and auth.cur_class.class_id == chat.class_id
 
 
 def can_post_to_chat(chat: ChatData) -> bool:
@@ -187,10 +215,7 @@ def can_post_to_chat(chat: ChatData) -> bool:
     class, because the current class determines which LLM endpoint receives the
     chat's contents (including its system prompt).
     """
-    auth = get_auth()
-    is_owner = auth.user_id is not None and auth.user_id == chat.user_id
-    is_current_class = auth.cur_class is not None and auth.cur_class.class_id == chat.class_id
-    return is_owner and is_current_class and check_access(Access.CLASS_ENABLED)
+    return _is_owner(chat) and _in_chat_class(chat) and check_access(Access.CLASS_ENABLED)
 
 
 def get_chat(chat_id: int) -> ChatData:
@@ -212,7 +237,8 @@ def get_chat(chat_id: int) -> ChatData:
         id=chat_id,
         user_id=chat_row['user_id'],
         user_json=chat_row['user'],
-        class_id=chat_row['class_id']
+        class_id=chat_row['class_id'],
+        class_name=chat_row['class_name'],
     )
 
 
@@ -224,7 +250,8 @@ def save_chat(chat_data: ChatData) -> None:
         id=None,
         user_id=None,
         user_json=None,
-        class_id=None
+        class_id=None,
+        class_name=None,
     )
 
     db = get_db()

@@ -98,7 +98,8 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
   document.addEventListener('alpine:init', () => {
     Alpine.data('chat_input', () => ({
       msgs: [],
-      currentMessage: '',
+      // keep any unsent draft in this browser tab, in case the user navigates away
+      currentMessage: Alpine.$persist('').using(sessionStorage).as('tutor_draft_{{ chat.id }}'),
       errorMessage: '',
       progress: '',
       loading: false,
@@ -256,8 +257,43 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
   .chat_message_user_contents {
     white-space: pre-wrap;
   }
-  .chat_message_user textarea {
+  /* Grow the textarea to fit its contents: a hidden copy of the text in ::after
+     shares its grid cell and so sets its height.  Both must be styled the same. */
+  .chat_input_grow {
+    display: grid;
+  }
+  .chat_input_grow::after {
+    content: attr(data-value) " ";  /* trailing space so a final newline is given height */
+    visibility: hidden;
+    overflow: hidden;
+    border: 1px solid transparent;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+  }
+  .chat_input_grow > textarea, .chat_input_grow::after {
+    grid-area: 1 / 1;
+    min-width: 0;
+    max-height: 40vh;
+    padding: calc(0.75em - 1px);
+    line-height: 1.5;
     tab-size: 4;
+  }
+  .chat_input_grow > textarea {
+    resize: none;
+  }
+  /* there is no Ctrl or Cmd key to press on most touch-only devices */
+  @media (hover: none) and (pointer: coarse) {
+    #chat_input_hint { display: none; }
+  }
+  /* on phones, put role labels above messages to leave more room for text */
+  @media screen and (max-width: 768px) {
+    .chat_grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .chat_role {
+      padding: 0.5em 0 0;
+      text-align: left;
+    }
   }
   .chat_message_assistant {
     border-left: solid 3px #47a;
@@ -299,11 +335,15 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
 {% block body %}
 <div class="columns is-desktop is-gapless">
 
-  <div class="column is-three-quarters-desktop">
+  <div class="column{% if is_owner %} is-three-quarters-desktop{% endif %}">
     <section class="section">
       <div class="container content" id="chat_view" x-data="{ show_tutor: true, show_student: true }">
-        {% if ( auth.cur_class.role == 'admin' or auth.cur_class.role == 'instructor' ) and auth.user_id != chat.user_id %}
-          <p><strong>User:</strong> {{ chat.user_json | fmt_user }}</p>
+        {% if not is_owner %}
+          <p>
+            <strong>Viewing chat by:</strong> {{ chat.user_json | fmt_user }}
+            {% if chat.class_name %}in <strong>{{ chat.class_name }}</strong>{% endif %}
+            <span class="tag is-info is-light ml-2">Read-only</span>
+          </p>
           <p class="buttons are-small">
             <strong>Show/Hide messages:</strong>
             <button type="button" class="button ml-3" :class="show_tutor && 'is-primary'" @click="show_tutor = !show_tutor">Tutor</button>
@@ -325,7 +365,7 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
             {% for message in chat.messages %}
               {% if message.role != 'system' or auth.is_admin %}
                 <div class="chat_role chat_role_{{message.role}}">
-                  {{ 'You' if message.role == 'user' else 'System' if message.role == 'system' else 'Tutor' }}
+                  {{ ('You' if is_owner else 'Student') if message.role == 'user' else 'System' if message.role == 'system' else 'Tutor' }}
                 </div>
                 <div class="chat_message chat_message_{{message.role}}">
                   {% if message.role == 'system' %}
@@ -342,7 +382,7 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
               {% endif %}
             {% endfor %}
 
-            {% if msg_input %}
+            {% if can_post %}
               <template x-for="msg in msgs">
                 <div style="display: contents;">{# for 'passthrough' element so template gets a single el but grid still 'sees' two els here, not one #}
                   <div class="chat_role" :class="`chat_role_${msg.role}`" x-text="msg.role === 'user' && 'You' || 'Tutor'">
@@ -373,8 +413,8 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
               </div>
               <div class="chat_message chat_message_user" style="padding-right: 0.5em">
                 <div class="field has-addons">
-                  <div class="control is-expanded">
-                    <textarea class="textarea is-link" rows=2 name="message" placeholder="Press Ctrl+Enter or ⌘+Enter to send." {% if auth.user_id == chat.user_id %}autofocus{% endif %} x-model="currentMessage" x-ref="msgInput" x-bind:disabled="loading" @keydown.tab="handleTab" @keydown.enter="if ($event.ctrlKey || $event.metaKey) {sendMessage($event.target.form); $event.preventDefault();}"></textarea>
+                  <div class="control is-expanded chat_input_grow" x-bind:data-value="currentMessage">
+                    <textarea class="textarea is-link" rows=2 name="message" aria-label="Your message" aria-describedby="chat_input_hint" autofocus x-model="currentMessage" x-ref="msgInput" x-bind:disabled="loading" @keydown.tab="handleTab" @keydown.enter="if ($event.ctrlKey || $event.metaKey) {sendMessage($event.target.form); $event.preventDefault();}"></textarea>
                   </div>
                   <div class="control">
                     <button
@@ -386,6 +426,7 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
                     </button>
                   </div>
                 </div>
+                <p class="help-text mb-0" id="chat_input_hint">Press Ctrl+Enter or ⌘+Enter to send.</p>
               </div>
             {% endif %}
             {% if chat.analysis %}
@@ -397,14 +438,39 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
             {% endif %}
           </div>
 
+          {% if show_class_notice %}
+            <div class="notification is-warning is-light mt-5">
+              {% if chat.class_id is none %}
+                This chat does not belong to a class, so you cannot add messages to it.
+              {% else %}
+                {% set can_switch = chat.class_id in auth.other_classes | map(attribute='class_id') %}
+                <p>
+                  This chat belongs to the class <strong>{{ chat.class_name }}</strong>.
+                  {% if can_switch %}
+                    Switch to that class to continue it.
+                  {% else %}
+                    Chats can only be continued from within their class, and that class is archived or not one of your active classes.
+                  {% endif %}
+                </p>
+                {% if can_switch %}
+                  <a class="button is-link" href="{{ url_for('classes.switch_class_handler', class_id=chat.class_id, next=url_for('tutors.chat_interface', chat_id=chat.id)) }}">
+                    Switch to {{ chat.class_name }}
+                  </a>
+                {% endif %}
+              {% endif %}
+            </div>
+          {% endif %}
+
         </form>
       </div>
     </section>
   </div>
 
-  <div class="column has-background-light">
-    {{ chat_history(recent_chats) }}
-  </div>
+  {% if is_owner %}
+    <div class="column has-background-light">
+      {{ chat_history(recent_chats, current_id=chat.id) }}
+    </div>
+  {% endif %}
 
 </div>
 

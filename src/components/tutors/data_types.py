@@ -140,6 +140,7 @@ class ChatData(msgspec.Struct, kw_only=True, omit_defaults=True):
     user_id: int | None = None
     user_json: str | None = None
     class_id: int | None = None
+    class_name: str | None = None
     context_name: str | None = None
     usages: list[Usage] = []
     analysis: GuidedAnalysis | None = None

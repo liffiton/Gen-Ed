@@ -168,6 +168,84 @@ def test_chat_input_visibility(
     assert ('<textarea' in response.text) == input_shown
 
 
+@pytest.mark.parametrize(("class_enabled", "role_active", "can_switch"), [
+    (1, 1, True),
+    (0, 1, False),
+    (1, 0, False),
+])
+def test_chat_other_class_notice(
+    app: Flask, client: AppClient, class_enabled: int, role_active: int, can_switch: bool,
+) -> None:
+    """A chat's owner is told why they can't post from another class, and can switch if that would help."""
+    with app.app_context():
+        db = get_db()
+        db.execute("UPDATE classes SET enabled=? WHERE id=2", [class_enabled])
+        db.execute("UPDATE roles SET active=? WHERE id=4", [role_active])
+        db.commit()
+    client.login('testuser', 'testpassword')
+    client.get('/classes/switch/3')
+
+    switch_url = '/classes/switch/2?next=/tutor/1'
+    response = client.get('/tutor/1')
+    assert response.status_code == 200
+    assert 'This chat belongs to' in response.text
+    assert (switch_url in response.text) == can_switch
+    assert ('is archived or not one of your active classes' in response.text) != can_switch
+
+    if can_switch:
+        response = client.get(switch_url, follow_redirects=True)
+        assert '<textarea' in response.text
+
+
+@pytest.mark.parametrize(("username", "password", "cur_class", "chat_id"), [
+    ('testuser', 'testpassword', 2, 2),  # instructor in the chat's class
+    ('testadmin', 'testadminpassword', None, 1),  # admin with no current class
+])
+def test_chat_viewer_mode(
+    client: AppClient, username: str, password: str, cur_class: int | None, chat_id: int,
+) -> None:
+    """Users viewing someone else's chat get a read-only view that identifies whose chat it is."""
+    client.login(username, password)
+    client.get(f'/classes/switch/{cur_class}' if cur_class else '/classes/leave/')
+
+    response = client.get(f'/tutor/{chat_id}')
+    assert response.status_code == 200
+    assert f'user_msg_{chat_id}' in response.text
+
+    assert 'Viewing chat by:' in response.text
+    assert 'Your recent chats:' not in response.text
+    assert 'This chat belongs to' not in response.text
+    assert '<textarea' not in response.text
+    assert re.search(r'<div class="chat_role chat_role_user">\s*Student\s*</div>', response.text)
+
+
+def test_recent_chats(app: Flask, instructor: AppClient) -> None:
+    """Recent chats show progress for guided chats, and the class only if it is not the current one."""
+    analysis = {'summary': '', 'progress': [
+        {'objective': 'a', 'status': 'completed'},
+        {'objective': 'b', 'status': 'in progress'},
+        {'objective': 'c', 'status': 'not started'},
+    ]}
+    guided = msgspec.json.encode({'topic': 'guided_topic', 'mode': 'guided', 'messages': [], 'analysis': analysis}).decode()
+    with app.app_context():
+        db = get_db()
+        db.execute("INSERT INTO chats (chat_json, user_id, role_id) VALUES (?, 11, 7)", [guided])  # role 7 is in class 3
+        db.commit()
+
+    text = instructor.get('/tutor/1').text
+    assert 'guided_topic' in text
+    assert '1 of 3 complete' in text
+    assert 'Class: USER002' in text
+    assert 'Class: USER001' not in text
+    assert text.count('aria-current="page"') == 1
+
+    instructor.get('/classes/switch/3')
+    text = instructor.get('/tutor/new').text
+    assert 'Class: USER001' in text
+    assert 'Class: USER002' not in text
+    assert 'aria-current="page"' not in text
+
+
 @pytest.mark.parametrize(("username", "password", "class_id", "chat_id"), [
     ('testuser', 'testpassword', 3, 1),  # owner, but in a different class than the chat's
     ('testuser', 'testpassword', 2, 2),  # instructor in the chat's class, not the owner

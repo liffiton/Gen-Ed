@@ -4,15 +4,26 @@ SPDX-FileCopyrightText: 2023 Mark Liffiton <liffiton@gmail.com>
 SPDX-License-Identifier: AGPL-3.0-only
 #}
 
-{% macro chat_history(recent_chats) -%}
+{% macro chat_history(recent_chats, current_id=None) -%}
 <div class="p-4">
-  <h2 class="is-size-5">Your recent chats:</h2>
+  <a class="button is-info is-small is-pulled-right" href="{{ url_for('profile.view_data') }}">View all</a>
+  <h2 class="title is-size-5">Your recent chats:</h2>
   {% for prev in recent_chats %}
-    <div class="box p-3">
-      <div class="buttons has-addons are-small is-pulled-right">
-        <a href="{{url_for('tutors.chat_interface', chat_id=prev.id)}}" class="button is-link is-outlined is-rounded p-2">View</a>
-      </div>
-      {{prev.topic}}
+    {% set is_current = (prev.id == current_id) %}
+    <div class="box p-3" {% if is_current %}aria-current="page" style="border-left: solid 5px #47a;"{% endif %}>
+      {% if is_current %}
+        <span class="tag is-info is-light is-pulled-right">Current</span>
+      {% else %}
+        <div class="buttons has-addons are-small is-pulled-right">
+          <a href="{{url_for('tutors.chat_interface', chat_id=prev.id)}}" class="button is-link is-outlined is-rounded p-2">View</a>
+        </div>
+      {% endif %}
+      <p>{{ prev.topic }}</p>
+      <p class="is-size-7">
+        {{ prev.started | localtime }}
+        {% if prev.progress %}<br>{{ prev.progress }}{% endif %}
+        {% if prev.class_name %}<br>Class: {{ prev.class_name }}{% endif %}
+      </p>
     </div>
   {% else %}
     <p class="is-italic">No previous chats...</p>

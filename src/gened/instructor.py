@@ -13,6 +13,7 @@ All routes in this blueprint require instructor privileges.
 For general class operations available to all users, see classes.py.
 """
 
+from dataclasses import replace
 from sqlite3 import Row
 
 from flask import (
@@ -123,6 +124,8 @@ def main() -> str | Response:
         if not component.is_available():
             continue
         table = ds.get_populated_table(filters, csv_link=url_for('instructor.get_csv', kind=ds.table_name))
+        # every row is from the current class; no need to list it in each one
+        table = replace(table, spec=table.spec.with_hidden('class_name'))
         tables.append(table)
 
     return render_template("instructor_view.html", users=users_table, tables=tables, user=sel_user_name)

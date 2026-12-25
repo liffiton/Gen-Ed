@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import datetime as dt
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,11 +19,17 @@ from gened.app_data import (
     DataSource,
     Filters,
 )
+from gened.auth import get_auth
 from gened.class_config.types import ConfigShareLink, ConfigTable
 from gened.db import get_db
 from gened.tables import Col, DataTableSpec, NumCol, TimeCol, UserCol
 
-from .data_types import GuidedAnalysis, ObjectiveStatus, TutorConfig
+from .data_types import (
+    GuidedAnalysis,
+    GuidedObjectiveProgress,
+    ObjectiveStatus,
+    TutorConfig,
+)
 from .guided import bp as guided_bp
 
 # To register the configuration UI inside gened's class_config module
@@ -99,18 +106,19 @@ def get_chats(filters: Filters, /, limit: int=-1, offset: int=0) -> Cursor:
     sql = f"""
         SELECT
             t.id AS id,
+            t.user_id AS user_id,
             json_array(users.display_name, auth_providers.name, users.display_extra) AS user,
             t.chat_started,
-            t.user_id AS user_id,
-            json_extract(t.chat_json, '$.topic') AS topic,
-            t.chat_json AS chat_json,
-            json_extract(t.chat_json, '$.analysis') AS analysis,
             classes.id AS class_id,
+            classes.name AS class_name,
+            json_extract(t.chat_json, '$.topic') AS topic,
             (
                 SELECT COUNT(*)
                 FROM json_each(json_extract(t.chat_json, '$.messages'))
                 WHERE json_extract(json_each.value, '$.role')='user'
-            ) as "user messages"
+            ) as "user messages",
+            json_extract(t.chat_json, '$.analysis') AS analysis,
+            t.chat_json AS chat_json
         FROM chats AS t
         JOIN users ON t.user_id=users.id
         LEFT JOIN auth_providers ON users.auth_provider=auth_providers.id
@@ -127,19 +135,24 @@ def get_chats(filters: Filters, /, limit: int=-1, offset: int=0) -> Cursor:
     return cur
 
 
+def _decode_progress(analysis_json: str) -> list[GuidedObjectiveProgress] | None:
+    """ Return the objectives' progress from an analysis json object, or None (and log an error) if it is invalid. """
+    try:
+        return msgspec.json.decode(analysis_json, type=GuidedAnalysis).progress
+    except (msgspec.DecodeError, TypeError) as e:
+        current_app.logger.error(f"Failed to decode chat analysis: {e}")
+        return None
+
+
 def fmt_analysis(value: str) -> Markup:
     '''Format an analysis json object for display in a table cell.'''
     if not value:
         return Markup()
 
-    try:
-        analysis = msgspec.json.decode(value, type=GuidedAnalysis)
-        #summary = analysis.summary
-        progress = analysis.progress
-        counts = Counter(objective.status for objective in progress)
-    except (msgspec.DecodeError, TypeError) as e:
-        current_app.logger.error(e)
+    progress = _decode_progress(value)
+    if progress is None:
         return Markup("parse error")
+    counts = Counter(objective.status for objective in progress)
 
     statuses: list[tuple[ObjectiveStatus, str]] = [
         ('not started', '#ebb'),
@@ -170,12 +183,50 @@ chats_data_source = DataSource(
     display_name='Chats',
     get_data=get_chats,
     table_spec=DataTableSpec(
-        columns=[NumCol('id'), UserCol('user'), TimeCol('chat_started'), Col('topic'), NumCol('user messages'), AnalysisCol('analysis')],
+        columns=[NumCol('id'), UserCol('user'), TimeCol('chat_started'), Col('class_name'), Col('topic'), NumCol('user messages'), AnalysisCol('analysis')],
         link_col=0,
         link_template='/tutor/${value}',
     ),
     time_col='chat_started',
 )
+
+
+@dataclass(frozen=True)
+class RecentChat:
+    """A chat as listed in a user's recent chats."""
+    id: int
+    topic: str
+    started: dt.datetime
+    progress: str | None    # only for guided chats
+    class_name: str | None  # only for chats outside of the current class
+
+
+def _progress_summary(analysis_json: str | None) -> str | None:
+    if not analysis_json:
+        return None
+    progress = _decode_progress(analysis_json)
+    if not progress:
+        return None
+    num_completed = sum(objective.status == 'completed' for objective in progress)
+    return f"{num_completed} of {len(progress)} complete"
+
+
+def get_recent_chats() -> list[RecentChat]:
+    """ Get the current user's most recent chats, across all of their classes. """
+    cur_class = get_auth().cur_class
+    cur_class_id = cur_class.class_id if cur_class else None
+    rows = chats_data_source.get_user_data(limit=10)
+
+    return [
+        RecentChat(
+            id=row['id'],
+            topic=row['topic'],
+            started=row['chat_started'],
+            progress=_progress_summary(row['analysis']),
+            class_name=row['class_name'] if row['class_id'] != cur_class_id else None,
+        )
+        for row in rows
+    ]
 
 
 class TutorsDeletionHandler:
