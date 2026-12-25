@@ -30,6 +30,8 @@ def test_owner_views_own_query(client: AppClient) -> None:
 
     assert response.status_code == 200
     assert "code21" in response.text
+    assert "Context:" in response.text
+    assert "<p>ctx1:</p>" in response.text  # in the recent queries sidebar
 
 
 def test_instructor_views_student_query_in_same_class(instructor: AppClient) -> None:

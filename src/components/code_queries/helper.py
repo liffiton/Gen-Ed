@@ -124,9 +124,11 @@ def help_view(query_id: int) -> str | Response:
         current_app.logger.error(f"Failed to decode response for query {query_id}. Response: {query_row['response']}")
         responses = {'error': "*Error: The stored response is corrupt.*"}
 
-    history = queries_data_source.get_user_data(limit=10)
+    # The sidebar lists the current user's own queries, so it is only shown with their own queries.
+    is_owner = get_auth().user_id == query_row['user_id']
+    history = queries_data_source.get_user_data(limit=10) if is_owner else []
 
-    return render_template("help_view.html", query=query_row, responses=responses, history=history)
+    return render_template("help_view.html", query=query_row, responses=responses, is_owner=is_owner, history=history)
 
 
 async def run_query_prompts(llm: LLM, context: ContextConfig | None, code: str, error: str, issue: str) -> tuple[list[dict[str, str]], dict[str, str]]:

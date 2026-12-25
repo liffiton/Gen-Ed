@@ -14,13 +14,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 {% endblock extrahead %}
 
 {% block body %}
+{% set from_other_class = query.class_id is not none and query.class_id != auth.cur_class.class_id %}
 <div class="columns is-desktop is-gapless">
-  <div class="column is-three-quarters-desktop">
+  <div class="column{% if is_owner %} is-three-quarters-desktop{% endif %}">
     <section class="section" id="codehelp_response">
     {% if query %}
 
     <div class="container">
-      {% if auth.user_id != query.user_id %}
+      {% if not is_owner %}
       <div class="field is-horizontal">
         <div class="field-label">
           <label class="label">User:</label>
@@ -40,13 +41,24 @@ SPDX-License-Identifier: AGPL-3.0-only
         </div>
       </div>
 
-      {% if query.context_name %}
+      {% if from_other_class %}
+      <div class="field is-horizontal">
+        <div class="field-label">
+          <label class="label">Class:</label>
+        </div>
+        <div class="field-body">
+          {{ query.class_name }}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if query.context %}
       <div class="field is-horizontal">
         <div class="field-label">
           <label class="label">Context:</label>
         </div>
         <div class="field-body">
-          {{ query.context_name }}
+          {{ query.context }}
         </div>
       </div>
       {% endif %}
@@ -123,7 +135,7 @@ SPDX-License-Identifier: AGPL-3.0-only
         </div>
       </div>
 
-      {% if auth.user_id == query.user_id and "main" in responses %}
+      {% if is_owner and "main" in responses %}
       <div class="card-content p-2 pl-5" style="background: #e8e8e8;" x-data="{helpful: {{"null" if query.helpful == None else query.helpful}}}">
         <script type="text/javascript">
           function post_helpful(value) {
@@ -165,14 +177,21 @@ SPDX-License-Identifier: AGPL-3.0-only
       <a href="{{ url_for('.help_form') }}" class="button is-link is-outlined is-rounded p-2 ml-1 mr-1" style="vertical-align: baseline; height: 2rem;">Ask another question</a>
       or
       <a href="{{ url_for('.help_form', query_id=query.id) }}" class="button is-link is-outlined is-rounded p-2 ml-1 mr-1" style="vertical-align: baseline; height: 2rem;">Retry this query</a>
+      {% if from_other_class and is_owner and query.class_id in auth.other_classes | map(attribute='class_id') %}
+      <p class="mt-3">
+        To continue in this query's class, <a href="{{ url_for('classes.switch_class_handler', class_id=query.class_id, next=url_for('.help_view', query_id=query.id)) }}">switch to {{ query.class_name }}</a>.
+      </p>
+      {% endif %}
     </div>
 
     </section>
   </div>
 
-  <div class="column has-background-light">
-    {{ recent_queries(history) }}
-  </div>
+  {% if is_owner %}
+    <div class="column has-background-light">
+      {{ recent_queries(history, auth.cur_class.class_id, current_id=query.id) }}
+    </div>
+  {% endif %}
 
 </div>
 

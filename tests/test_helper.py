@@ -137,3 +137,39 @@ def test_query(client: AppClient, username: str, password: str) -> None:
     for code, path in results:
         response = client.get(path)
         assert code in response.text
+
+
+@pytest.mark.parametrize("other_class_url", ['/classes/switch/3', '/classes/leave/'])
+def test_query_other_class(client: AppClient, other_class_url: str) -> None:
+    """A query from another of its owner's classes shows its class and a link to switch to it."""
+    class_label = '<label class="label">Class:</label>'
+    switch_url = '/classes/switch/2?next=/help/view/8'
+    client.login('testuser', 'testpassword')
+    client.get(other_class_url)
+
+    response = client.get('/help/view/8')
+    assert response.status_code == 200
+    assert class_label in response.text
+    assert switch_url in response.text
+
+    response = client.get(switch_url, follow_redirects=True)
+    assert 'response21' in response.text
+    assert class_label not in response.text
+    assert switch_url not in response.text
+
+
+def test_recent_queries(client: AppClient) -> None:
+    """Recent queries mark the one being viewed, and show the class only if it is not the current one."""
+    client.login('testuser', 'testpassword')
+
+    client.get('/classes/switch/2')
+    text = client.get('/help/view/8').text
+    assert 'Your recent queries:' in text
+    assert 'issue22' in text
+    assert 'Class: USER001' not in text
+    assert text.count('aria-current="page"') == 1
+
+    client.get('/classes/switch/3')
+    text = client.get('/help/').text
+    assert text.count('Class: USER001') == 2
+    assert 'aria-current="page"' not in text

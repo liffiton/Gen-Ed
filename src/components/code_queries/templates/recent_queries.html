@@ -4,18 +4,23 @@ SPDX-FileCopyrightText: 2023 Mark Liffiton <liffiton@gmail.com>
 SPDX-License-Identifier: AGPL-3.0-only
 #}
 
-{% macro recent_queries(history) -%}
+{% macro recent_queries(history, cur_class_id, current_id=None) -%}
 <div class="p-4">
   <a class="button is-info is-small is-pulled-right" href="{{ url_for('profile.view_data') }}">View all</a>
   <h2 class="title is-size-5">Your recent queries:</h2>
   {% for prev in history %}
-    <div class="box p-3">
-      <div class="buttons has-addons are-small is-pulled-right">
-        <a href="{{url_for('helper.help_view', query_id=prev.id)}}" class="button is-link is-outlined is-rounded p-2">View</a>
-        <a href="{{url_for('helper.help_form', query_id=prev.id)}}" class="button is-link is-outlined is-rounded p-2">Retry</a>
-      </div>
-      {% if prev.context_name %}
-        <p>{{ prev.context_name }}:</p>
+    {% set is_current = (prev.id == current_id) %}
+    <div class="box p-3" {% if is_current %}aria-current="page" style="border-left: solid 5px #47a;"{% endif %}>
+      {% if is_current %}
+        <span class="tag is-info is-light is-pulled-right">Current</span>
+      {% else %}
+        <div class="buttons has-addons are-small is-pulled-right">
+          <a href="{{url_for('helper.help_view', query_id=prev.id)}}" class="button is-link is-outlined is-rounded p-2">View</a>
+          <a href="{{url_for('helper.help_form', query_id=prev.id)}}" class="button is-link is-outlined is-rounded p-2">Retry</a>
+        </div>
+      {% endif %}
+      {% if prev.context %}
+        <p>{{ prev.context }}:</p>
       {% endif %}
       {% if prev.code %}
         <p><code>{{prev.code | truncate(50)}}</code></p>
@@ -26,6 +31,10 @@ SPDX-License-Identifier: AGPL-3.0-only
       {% if prev.issue %}
         <p {% if prev.issue | length > 100 %}title="{{prev.issue}}"{% endif %}>{{prev.issue | truncate(100)}}</p>
       {% endif %}
+      <p class="is-size-7">
+        {{ prev.time | localtime }}
+        {% if prev.class_name and prev.class_id != cur_class_id %}<br>Class: {{ prev.class_name }}{% endif %}
+      </p>
     </div>
   {% else %}
     <p class="is-italic">No previous queries...</p>
