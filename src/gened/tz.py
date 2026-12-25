@@ -50,10 +50,11 @@ def init_app(app: Flask) -> None:
         if value.tzinfo is None:
             value = value.replace(tzinfo=ZoneInfo("UTC"))
 
-        if 'timezone' not in session:
-            # include explicit timezone (%Z) as user timezone is unknown
-            return value.strftime(f"{time_fmt} %Z")
-        else:
+        try:
             local_tz = ZoneInfo(session['timezone'])
-            local_dt = value.astimezone(local_tz)
-            return local_dt.strftime(time_fmt)
+        except (KeyError, ValueError, OSError):
+            # Timezone is not set or not valid (it is whatever the browser sent; ZoneInfo can raise any of these).
+            # Include explicit timezone (%Z) as user timezone is unknown.
+            return value.strftime(f"{time_fmt} %Z")
+
+        return value.astimezone(local_tz).strftime(time_fmt)
