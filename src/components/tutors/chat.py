@@ -38,7 +38,11 @@ from gened.db import get_db
 from gened.llm import LLM, ChatMessage, with_llm
 
 from . import prompts
-from .chat_helpers import create_guided_chat, create_inquiry_chat
+from .chat_helpers import (
+    create_guided_chat,
+    create_inquiry_chat,
+    create_study_guide_chat,
+)
 from .data import chats_data_source, guided_tutor_config_table
 from .data_types import ChatData, GuidedAnalysis, Usage
 
@@ -92,15 +96,19 @@ def new_chat_form(class_id: int | None = None) -> Response | str:
         #   current date anywhere on earth (using UTC+12) is at or after the saved date
         tutors = guided_tutor_config_table.get_items(available_only=True)
 
+    study_guide_contexts = contexts
+
     # check if each feature is enabled
     if not check_access(RequireComponent("tutors", "inquiry")):
         contexts = None  # don't display the form
     if not check_access(RequireComponent("tutors", "guided")):
         tutors = None  # don't display the form
+    if not check_access(RequireComponent("tutors", "study_guide")):
+        study_guide_contexts = None  # don't display the form
 
     recent_chats = chats_data_source.get_user_data(limit=10)
 
-    return render_template("tutor_new_form.html", contexts=contexts, tutors=tutors, recent_chats=recent_chats)
+    return render_template("tutor_new_form.html", contexts=contexts, tutors=tutors, recent_chats=recent_chats, study_guide_contexts=study_guide_contexts)
 
 
 @bp.route("/new/inquiry", methods=["POST"])
@@ -166,6 +174,36 @@ def new_guided_chat(llm: LLM) -> Response:
 
     return redirect(url_for("tutors.chat_interface", chat_id=chat.id))
 
+@bp.route("/new/study-guide", methods=["POST"])
+@route_requires(Access.CLASS_ENABLED, RequireComponent("tutors", feature="study_guide"))
+@with_llm(spend_token=True)
+def new_study_guide(llm: LLM) -> Response:
+    topic = request.form.get("topic", "").strip()
+    learning_goal = request.form.get("learning_goal", "").strip()
+
+    if not topic or not learning_goal:
+        flash("Please provide both a topic and a learning goal.", "danger")
+        return make_response(render_template("error.html"), 400)
+
+    context = None
+    context_name = request.form.get("context")
+    if context_name:
+        context = contexts_config_table.get_item_by_name(context_name)
+        if context is None:
+            flash(f"Context not found: {context_name}", "danger")
+            return make_response(render_template("error.html"), 400)
+
+    chat = create_study_guide_chat(topic, learning_goal, context)
+
+    try:
+        run_chat_round(llm, chat)
+    except RuntimeError as e:
+        current_app.logger.error(f"Error generating study guide: {e}")
+        erase_chat(chat)
+        flash(str(e), "danger")
+        return make_response(render_template("error.html"), 502)
+
+    return redirect(url_for("tutors.chat_interface", chat_id=chat.id))
 
 @bp.route("/<int:chat_id>")
 def chat_interface(chat_id: int) -> str | Response:
@@ -296,6 +334,8 @@ async def stream_chat_round(llm: LLM, chat: ChatData) -> AsyncGenerator[str, Non
     if chat.mode == "guided":
         # Summarize/analyze the chat so far
         await _analyze_guided_chat(chat, llm)
+    elif chat.mode == "study_guide":
+        await _analyze_study_guide_chat(chat, llm)
 
 
 async def _analyze_guided_chat(chat_data: ChatData, llm: LLM) -> ChatData:
@@ -319,6 +359,26 @@ async def _analyze_guided_chat(chat_data: ChatData, llm: LLM) -> ChatData:
 
     return chat_data
 
+async def _analyze_study_guide_chat(chat_data: ChatData, llm: LLM) -> ChatData:
+    analyze_messages: list[ChatMessage] = [
+        *chat_data.openai_messages,
+        {'role': 'user', 'content': prompts.study_guide_analyze_tpl.render()},
+    ]
+    _analyze_response, analyze_response_txt = await llm.get_completion(
+        messages=analyze_messages,
+        extra_args={
+            'response_format': {'type': 'json_object'},
+        },
+    )
+    try:
+        analysis = msgspec.json.decode(analyze_response_txt, type=GuidedAnalysis)
+    except msgspec.DecodeError:
+        current_app.logger.warning(f"Invalid JSON response in _analyze_study_guide_chat: {analyze_response_txt}")
+    else:
+        chat_data.analysis = analysis
+        save_chat(chat_data)
+
+    return chat_data
 
 @bp.route("/progress/<int:chat_id>")
 def get_progress(chat_id: int) -> str:
