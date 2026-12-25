@@ -35,7 +35,8 @@ TEST_DB_NAME = 'test.db'
 @pytest.fixture(scope='session', autouse=True)
 def _load_env() -> None:
     env_file = find_dotenv('.env.test')
-    load_dotenv(env_file)
+    # Override any values set in the developer's shell, so they can't affect tests.
+    load_dotenv(env_file, override=True)
 
 
 # The fixtures below speed up the test suite.  Each test still gets its own
@@ -82,6 +83,7 @@ def create_test_app(instance_path: Path) -> Flask:
             'TESTING': True,
             'DATABASE': str(instance_path / TEST_DB_NAME),
             'SYSTEM_API_KEY': 'invalid',  # ensure an invalid API key for testing
+            'AGE_PUBLIC_KEY': None,  # ignore any key in the environment or .env, so backups are not encrypted
         },
         instance_path=instance_path,
     )
