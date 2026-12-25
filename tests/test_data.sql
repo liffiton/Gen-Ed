@@ -60,15 +60,16 @@ VALUES
 
 INSERT INTO auth_local (user_id, username, password)
 VALUES
-    -- Generate with werkzeug.security.generate_password_hash("password")
+    -- Generate with werkzeug.security.generate_password_hash("password", method)
+    -- using a minimal work factor to keep tests fast: method = "pbkdf2:sha256:1" or "scrypt:128:8:1"
     -- testuser:testpassword
-    (11, 'testuser', 'pbkdf2:sha256:260000$sGEKFQJ2UbGkHl1i$97032d72ed006da449a04a9e636cd4baba6133b6df3c5cdba09ddb0465c5e812'),
+    (11, 'testuser', 'pbkdf2:sha256:1$qVyl4w9LOBDX4fCq$683b5cb527919246072d8129dd4d746c512cccb3966d9908a891cb4f8d489ee7'),
     -- testadmin:testadminpassword
-    (12, 'testadmin', 'pbkdf2:sha256:260000$kIcsNgDntNvCz7D0$3c517ee1ebd6402852e47e0ed16827e99a3144ca27024634e6ada8cd836028a4'),
+    (12, 'testadmin', 'pbkdf2:sha256:1$jsoWasonxA1GWJy9$54a09b6f0dbd1691134f18e971a82391c1fdc244ec9613bb2246b708c522c073'),
     -- testinstructor:testinstructorpassword
-    (13, 'testinstructor', 'scrypt:32768:8:1$7rbBwwiV9lXPVVsz$721c41bdea527a131442f371d66e690bcfb51dad30857951f439a075fce01b3c4a9ddc84999480ebf42d25ad1d06d9d5420c1ca34fc8c273c0fe0671129759a6'),
+    (13, 'testinstructor', 'scrypt:128:8:1$iGdbWJRW2NJIhsTy$9c9180c9e5d424bf4b01c558654f404393ee487c44ce1074ec4f12319945b5e12052e7ae88ce4e48612f793cb4f641edbdf63d05520fc5428815738081007320'),
     -- testuser2:testuser2password
-    (14, 'testuser2', 'scrypt:32768:8:1$x6JpBekAfzh3gHMo$dc53d5e24c325a9917f9718bf3d822283f664bd9004a5f9c57621d75535566bccc2a587e75c37a1f87ab4dae9bd0f34d718b3abdcb88a2a3251acf028d0b28a8');
+    (14, 'testuser2', 'scrypt:128:8:1$bSwGluXK1dfLNHMm$a0dd01025aec194c59a0f01b4ba7e6dcdf510871b012b73ed42f3b7f3a49fb0b909ea449bc8accd46151a8486b21d2bc23c0bbe83318492f49d8d976fa1d6a0b');
 
 INSERT INTO auth_external (user_id, auth_provider, ext_id)
 VALUES

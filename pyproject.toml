@@ -43,7 +43,7 @@ dev = [
     "oauthlib~=3.3.0",
     "pytest~=9.0",
     "pytest-cov~=7.0",
-    "pytest-xdist~=3.8.0",
+    "pytest-xdist[psutil]~=3.8.0",
     "mypy~=2.0",
     "types-oauthlib~=3.3.0",
     "types-requests",

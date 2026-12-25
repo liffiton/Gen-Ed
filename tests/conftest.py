@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import shutil
 import tempfile
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -13,19 +14,22 @@ import pytest
 from dotenv import find_dotenv, load_dotenv
 from flask import Flask
 from flask.testing import FlaskClient, FlaskCliRunner
+from jinja2 import FileSystemBytecodeCache
+from werkzeug.routing import Rule
 from werkzeug.test import TestResponse
 
 import codehelp
 from gened.auth import get_auth
 from gened.db import get_db
 from gened.db_admin import init_db
-from gened.lti import reload_consumers
 from gened.testing.mocks import mock_async_completion, mock_completion
 
 # Load test DB data
 test_sql = Path(__file__).parent / 'test_data.sql'
 with test_sql.open('rb') as f:
     _test_data_sql = f.read().decode('utf8')
+
+TEST_DB_NAME = 'test.db'
 
 
 @pytest.fixture(scope='session', autouse=True)
@@ -34,8 +38,75 @@ def _load_env() -> None:
     load_dotenv(env_file)
 
 
+# The fixtures below speed up the test suite.  Each test still gets its own
+# newly created app and its own database file; only the results of expensive,
+# repeated computations are shared between tests.
+
+@pytest.fixture(scope='session', autouse=True)
+def _cache_url_rule_builders() -> Generator[None]:
+    """ Reuse Werkzeug's generated URL-building functions across app instances.
+
+    Werkzeug generates and compiles two Python functions for every URL rule,
+    which otherwise dominates the time taken by create_app().  The functions
+    receive the rule as an argument, so they are safe to share between rules
+    that would generate the same code.
+
+    This wraps a private Werkzeug method.  If a Werkzeug update breaks it, this
+    fixture can be deleted; it only affects speed.
+    """
+    compile_builder = Rule._compile_builder  # noqa: SLF001 -- no public equivalent
+    cache: dict[tuple[Any, ...], Callable[..., tuple[str, str]]] = {}
+
+    def cached_compile_builder(self: Rule, append_unknown: bool) -> Callable[..., tuple[str, str]]:
+        # default values are also compiled into the code
+        key = (self.rule, tuple(self._trace), repr(self.defaults), append_unknown)
+        if key not in cache:
+            cache[key] = compile_builder(self, append_unknown)
+        return cache[key]
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Rule, '_compile_builder', cached_compile_builder)
+        yield
+
+
+@pytest.fixture(scope='session')
+def _template_cache(tmp_path_factory: pytest.TempPathFactory) -> FileSystemBytecodeCache:
+    """ A cache of compiled Jinja templates, shared by all apps in this process. """
+    return FileSystemBytecodeCache(str(tmp_path_factory.mktemp('jinja_cache')))
+
+
+def create_test_app(instance_path: Path) -> Flask:
+    """ Create an app with the standard test config, using the database (if any) in instance_path. """
+    return codehelp.create_app(
+        test_config={
+            'TESTING': True,
+            'DATABASE': str(instance_path / TEST_DB_NAME),
+            'SYSTEM_API_KEY': 'invalid',  # ensure an invalid API key for testing
+        },
+        instance_path=instance_path,
+    )
+
+
+@pytest.fixture(scope='session')
+def _template_db(_load_env: None, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """ Build a database with the test data once, to be copied for each test. """
+    app = create_test_app(tmp_path_factory.mktemp('template_db'))
+    with app.app_context():
+        init_db()
+        get_db().executescript(_test_data_sql)
+    # The only connection is now closed, so SQLite has merged the WAL into the main file.
+    db_path = Path(app.config['DATABASE'])
+    assert not db_path.with_name(f'{db_path.name}-wal').exists()
+    return db_path
+
+
 @pytest.fixture
-def app(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Generator[Flask]:
+def app(
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    _template_db: Path,
+    _template_cache: FileSystemBytecodeCache,
+) -> Generator[Flask]:
     """ Provides an application object and by default monkey patches openai to
     *not* send requests: the most common case for testing.
 
@@ -52,22 +123,9 @@ def app(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Gene
     with tempfile.TemporaryDirectory() as temp_dir:
         instance_path = Path(temp_dir)
 
-        # Create database in the instance directory
-        db_path = instance_path / 'test.db'
-
-        app = codehelp.create_app(
-            test_config={
-                'TESTING': True,
-                'DATABASE': str(db_path),
-                'SYSTEM_API_KEY': 'invalid',  # ensure an invalid API key for testing
-            },
-            instance_path=instance_path,
-        )
-
-        with app.app_context():
-            init_db()
-            get_db().executescript(_test_data_sql)
-            reload_consumers()  # reload consumers from now-initialized DB
+        shutil.copyfile(_template_db, instance_path / TEST_DB_NAME)
+        app = create_test_app(instance_path)
+        app.jinja_env.bytecode_cache = _template_cache
 
         yield app
         # Directory cleanup happens automatically when the context manager exits

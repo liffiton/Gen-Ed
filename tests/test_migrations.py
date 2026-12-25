@@ -18,6 +18,7 @@ import codehelp
 from gened import db_admin
 from gened.db import get_db
 from gened.db_admin import init_db
+from tests.conftest import create_test_app
 
 MIGRATION_FILENAME = '20261125--learning-contexts--refactor.sql'
 PRECEDING_MIGRATION_FILENAME = '20260605--unify-contexts-and-tutors.sql'
@@ -57,15 +58,7 @@ def _get_config(db: Any, item_id: int) -> dict[str, Any]:
 def migration_app() -> Generator[Flask]:
     """A fresh CodeHelp database with old-style contexts and the new migration pending."""
     with tempfile.TemporaryDirectory() as temp_dir:
-        instance_path = Path(temp_dir)
-        app = codehelp.create_app(
-            test_config={
-                'TESTING': True,
-                'DATABASE': str(instance_path / 'migration_test.db'),
-                'SYSTEM_API_KEY': 'invalid',
-            },
-            instance_path=instance_path,
-        )
+        app = create_test_app(Path(temp_dir))
 
         with app.app_context():
             init_db()

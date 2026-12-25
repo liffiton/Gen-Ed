@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import contextvars
 import logging
 import sys
 from pathlib import Path
@@ -55,7 +56,9 @@ def _invoke_flask(monkeypatch: pytest.MonkeyPatch, instance_path: Path, *args: s
         create_app=lambda: codehelp.create_app(test_config={'TESTING': True}, instance_path=instance_path),
         load_dotenv=False,
     )
-    return CliRunner().invoke(group, list(args))
+    # Run in a separate context, as a real command has its own process.  Otherwise,
+    # `flask` with no arguments leaves its app context active for later tests.
+    return contextvars.copy_context().run(CliRunner().invoke, group, list(args))
 
 
 def test_missing_required_env_var_is_fatal_when_serving(bare_env: None, tmp_path: Path) -> None:  # noqa: ARG001 -- fixture used for its side effects
