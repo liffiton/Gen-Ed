@@ -2,6 +2,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from flask import Flask
+
+from gened.db import get_db
 from tests.conftest import AppClient
 
 
@@ -41,6 +44,18 @@ def test_edit_consumer(client: AppClient) -> None:
     assert response.request.path == '/admin/consumer/1'
     assert b"Consumer updated." in response.data
     assert b"new_secret" in response.data
+
+
+def test_consumer_form_includes_inactive_model(app: Flask, client: AppClient) -> None:
+    """A consumer's current model is still selected in its form after being deactivated."""
+    with app.app_context():
+        db = get_db()
+        db.execute("UPDATE models SET active = 0 WHERE id = 1")
+        db.commit()
+
+    client.login('testadmin', 'testadminpassword')
+    response = client.get('/admin/consumer/1')  # uses model 1
+    assert '<option value="1" selected>' in response.text
 
 
 def test_delete_consumer_with_dependencies(client: AppClient) -> None:

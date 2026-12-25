@@ -36,15 +36,21 @@ def new_model() -> str:
 
 def _make_unique_model_shortname(shortname: str, owner_id: int, model_id: int = -1) -> str:
     """
-    Given a shortname, current owner of the model, id of the model. Return a
-    shortname that is unique within that class.
+    Return a version of the given shortname (adding a number if needed) that is
+    not used by any system model or any other model with the same owner.
+    Different users may have models with the same shortname.
+
+    model_id: the id of the model being renamed, if it already exists.
     """
     db = get_db()
 
     new_shortname = shortname
     i = 0
 
-    while db.execute(" SELECT id FROM models WHERE shortname = ? AND owner_id = ? AND id != ? ", [new_shortname, owner_id, model_id]).fetchone():
+    while db.execute(
+        "SELECT id FROM models WHERE shortname = ? AND (owner_id = ? OR scope = 'system') AND id != ?",
+        [new_shortname, owner_id, model_id]
+    ).fetchone():
         i += 1
         new_shortname = f"{shortname} ({i})"
     return new_shortname

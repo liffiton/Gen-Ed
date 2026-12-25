@@ -246,9 +246,10 @@ def save_llm_config() -> Response:
         flash("Class API key cleared.", "success")
 
     elif 'save_llm_form' in request.form:
-        # validate specified model
+        # validate specified model (the class can keep its current model even if it is now inactive)
         model_id = int(request.form['model_id'])
-        valid_models = get_models()
+        class_row = db.execute("SELECT model_id FROM classes_user WHERE class_id=?", [class_id]).fetchone()
+        valid_models = get_models(plus_id=class_row['model_id'])
         if not any(model_id == m['id'] for m in valid_models):
             flash("Invalid model.", "danger")
             return safe_redirect(request.referrer, default_endpoint="profile.main")

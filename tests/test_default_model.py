@@ -7,8 +7,8 @@ from flask import Flask
 
 import codehelp
 from gened import llm
-from gened.base import DBMissingModelError
 from gened.db import get_db
+from gened.llm import DBMissingModelError
 from gened.models import get_default_model_id
 from tests.conftest import AppClient
 
@@ -37,10 +37,10 @@ def test_pre_migration_model_lookup_only_warns(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """An old model schema warns but does not prevent app startup."""
-    def fail_lookup(*, by_shortname: str) -> None:  # noqa: ARG001 -- match get_model's signature
+    def fail_lookup() -> None:
         raise sqlite3.OperationalError
 
-    monkeypatch.setattr(llm, 'get_model', fail_lookup)
+    monkeypatch.setattr(llm, 'get_system_llm', fail_lookup)
     with caplog.at_level(logging.WARNING):
         test_app = codehelp.create_app(
             test_config={

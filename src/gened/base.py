@@ -62,11 +62,6 @@ class InvalidAGEKeyError(Exception):
         super().__init__(f"Invalid key provided in {varname}.  Must be an Age public key or an SSH public key.")
 
 
-class DBMissingModelError(Exception):
-    def __init__(self, model_name: str):
-        super().__init__(f"Configured model shortname not found in active models: {model_name}")
-
-
 class GenEdSessionInterface(SecureCookieSessionInterface):
     """ A custom session interface that dynamically sets the SameSite
     attribute.  This is required to allow LTI launches in iframes
@@ -300,20 +295,17 @@ class GenEdAppBuilder:
         """ Check that the database contains necessary data. """
         app = self._app
 
-        # Validate that the system class model exists and is active.
-        shortname = app.config.get("SYSTEM_MODEL_SHORTNAME")
-        if not shortname:
+        # Validate that the system model exists and is active.
+        if not app.config.get("SYSTEM_MODEL_SHORTNAME"):
             # Not configured (e.g., a CLI command running without a full
             # server environment); _validate_config handles this for servers.
             return
 
         try:
-            model = llm.get_model(by_shortname=shortname)
-            if not model or not model.active:
-                raise DBMissingModelError(shortname)
+            llm.get_system_llm()
         except sqlite3.OperationalError:
             # e.g., pre-migration, no 'active' column; just warn
-            app.logger.warning("Error looking up default active model.  You may need to run migrations.")
+            app.logger.warning("Error looking up the system model.  You may need to run migrations.")
 
     def build(self) -> Flask:
         """ Finalize the app with all registered components and return a complete Flask app. """

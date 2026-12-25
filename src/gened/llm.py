@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import wraps
 from sqlite3 import Row
-from typing import Any, ParamSpec, TypeAlias, TypeVar, overload
+from typing import Any, ParamSpec, TypeAlias, TypeVar
 
 from flask import current_app, flash, render_template
 
@@ -31,7 +31,6 @@ class LLM:
     endpoint: str | None  # if None, use the default OpenAI endpoint
     api_key: str | None
     default_params: dict[str, Any] | None
-    active: bool
     tokens_remaining: int | None = None  # None if current user is not using tokens
     _client: OpenAIClient | None = field(default=None, init=False, repr=False)  # Instantiated only when needed
 
@@ -116,6 +115,11 @@ class NoKeyFoundError(LLMConfigError):
 class NoTokensError(LLMConfigError):
     pass
 
+class DBMissingModelError(Exception):
+    def __init__(self, model_name: str):
+        super().__init__(f"Configured model shortname not found in active system models: {model_name}")
+
+
 def get_llm(*, use_system_key: bool, spend_token: bool) -> LLM:
     ''' Get an LLM object configured based on the arguments and the current
     context (user and class).
@@ -135,20 +139,8 @@ def get_llm(*, use_system_key: bool, spend_token: bool) -> LLM:
     '''
     db = get_db()
 
-    def make_system_client() -> LLM:
-        """ Factory function to initialize a default client (using the system key)
-            only if/when needed.
-        """
-        system_key = current_app.config["SYSTEM_API_KEY"]
-        system_model = current_app.config["SYSTEM_MODEL_SHORTNAME"]
-        model = get_model(by_shortname=system_model)
-        assert model is not None
-        assert model.active
-        model.api_key = system_key
-        return model
-
     if use_system_key:
-        return make_system_client()
+        return get_system_llm()
 
     auth = get_auth()
 
@@ -173,10 +165,7 @@ def get_llm(*, use_system_key: bool, spend_token: bool) -> LLM:
         """, [auth.cur_class.class_id]).fetchone()
 
         if class_row['llm_api_key']:
-            model = get_model(by_id=class_row['model_id'])
-            assert model is not None
-            model.api_key = class_row['llm_api_key']
-            return model
+            return get_model(class_row['model_id'], api_key=class_row['llm_api_key'])
 
         # here, we have an active class with no API key:
         # only the creator/owner of the class can proceed (using tokens if they have any)
@@ -187,7 +176,7 @@ def get_llm(*, use_system_key: bool, spend_token: bool) -> LLM:
     assert auth.user is not None
 
     if auth.user.auth_provider == "local":
-        return make_system_client()
+        return get_system_llm()
 
     tokens = auth.user.query_tokens
 
@@ -200,9 +189,9 @@ def get_llm(*, use_system_key: bool, spend_token: bool) -> LLM:
         db.commit()
         tokens -= 1
 
-    model = make_system_client()
-    model.tokens_remaining = tokens
-    return model
+    system_llm = get_system_llm()
+    system_llm.tokens_remaining = tokens
+    return system_llm
 
 
 # For decorator type hints
@@ -253,48 +242,46 @@ def with_llm(*, spend_token: bool, is_api: bool = False, use_system_key: bool = 
         return decorated_function
     return decorator
 
-# get_model takes *either* by_id or by_shortname, not both
-# enforce that with @overloads
-@overload
-def get_model(*, by_id: int) -> LLM | None: ...
+def get_system_llm() -> LLM:
+    """Get the configured system model, set up to use the system API key.
 
-@overload
-def get_model(*, by_shortname: str) -> LLM | None: ...
-
-def get_model(*, by_id: int | None = None, by_shortname: str | None = None) -> LLM | None:
-    """Get a model from the database either by id (if by_id is set) or by
-       shortname (if by_shortname is set).
+    Raises DBMissingModelError if it is not an active system model in the database.
     """
+    shortname = current_app.config["SYSTEM_MODEL_SHORTNAME"]
+    # Users' custom models can have any name, so they must be excluded here.
+    row = get_db().execute(
+        "SELECT id FROM models WHERE shortname = ? AND scope = 'system' AND active", [shortname]
+    ).fetchone()
+    if not row:
+        raise DBMissingModelError(shortname)
+
+    # The key may be missing when running a CLI command without a full server environment.
+    return get_model(row['id'], api_key=current_app.config.get("SYSTEM_API_KEY"))
+
+
+def get_model(model_id: int, *, api_key: str | None) -> LLM:
+    """Get a model from the database by id, set up to use the given API key."""
     db = get_db()
     model_row = db.execute("""
         SELECT
-            m.id,
             p.name AS provider,
             m.shortname,
             m.model,
             COALESCE(m.custom_endpoint, p.endpoint) AS endpoint,
-            m.default_params,
-            m.active
+            m.default_params
         FROM models AS m
         JOIN llm_providers AS p ON p.id=m.provider_id
-        AND (m.id = ? OR m.shortname =?)
-        ORDER BY m.id ASC
-    """, [by_id, by_shortname]
-    ).fetchone()
-
-    if not model_row:
-        return None
-
-    default_params = json.loads(model_row['default_params'])
+        WHERE m.id = ?
+    """, [model_id]).fetchone()
+    assert model_row is not None
 
     return LLM(
         provider=model_row['provider'],
         shortname=model_row['shortname'],
         model=model_row['model'],
         endpoint=model_row['endpoint'],
-        default_params=default_params,
-        active=model_row['active'],
-        api_key=None,  # to be filled in later if needed
+        api_key=api_key,
+        default_params=json.loads(model_row['default_params']),
     )
 
 

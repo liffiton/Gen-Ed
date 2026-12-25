@@ -152,7 +152,7 @@ CREATE TABLE llm_providers (
 CREATE TABLE models (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     provider_id     INTEGER NOT NULL,
-    shortname       TEXT NOT NULL UNIQUE,
+    shortname       TEXT NOT NULL,  -- unique per owner and among system models (see indexes below)
     model           TEXT NOT NULL,
     custom_endpoint TEXT,  -- can be null to use default from providers table
     default_params  TEXT NOT NULL DEFAULT '{}',
@@ -163,6 +163,8 @@ CREATE TABLE models (
     FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX models_by_shortname_owner ON models(shortname, owner_id);
+-- NULL owner_ids are all distinct in the index above, so system model names need their own.
+CREATE UNIQUE INDEX models_by_shortname_system ON models(shortname) WHERE owner_id IS NULL;
 
 INSERT INTO llm_providers(name) VALUES ("Custom");
 INSERT INTO llm_providers(name, endpoint) VALUES ('OpenAI', 'https://api.openai.com/v1');

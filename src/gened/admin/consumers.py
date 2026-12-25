@@ -28,7 +28,9 @@ register_blueprint(bp)
 def consumer_form(consumer_id: int | None = None) -> str:
     db = get_db()
     consumer_row = db.execute("SELECT * FROM consumers WHERE id=?", [consumer_id]).fetchone()
-    return render_template("admin_consumer_form.html", consumer=consumer_row, models=get_models())
+    # include the consumer's current model even if it is now inactive
+    models = get_models(plus_id=consumer_row['model_id'] if consumer_row else None)
+    return render_template("admin_consumer_form.html", consumer=consumer_row, models=models)
 
 
 @bp.route("/new")
