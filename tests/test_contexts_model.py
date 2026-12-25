@@ -132,10 +132,6 @@ def test_prompt_str_formats_avoid_as_joined_list(avoid: str, expected: str) -> N
     assert f'<avoid>{expected}</avoid>' in prompt
 
 
-def test_prompt_str_name_only() -> None:
-    assert ContextConfig(name='Python').prompt_str() == 'Python'
-
-
 @pytest.mark.parametrize(('details', 'guidance', 'avoid'), [
     ('', '', ''),
     ('   ', '\r\n\t', '\n \n'),

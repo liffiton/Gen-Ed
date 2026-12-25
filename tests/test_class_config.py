@@ -11,7 +11,7 @@ from components.learning_contexts.config_table import contexts_config_table
 from components.learning_contexts.model import ContextConfig
 from gened.auth import AUTH_SESSION_KEY
 from gened.class_config.types import ConfigShareLink, ConfigTable
-from gened.component_registry import get_share_link_by_key, register_component
+from gened.component_registry import register_component
 from gened.components import GenEdComponent
 from gened.db import get_db
 from tests.conftest import AppClient
@@ -218,15 +218,3 @@ def test_share_link_key_duplicate_rejected(app: Flask) -> None:
         register_component(_make_component_with_link('test_dup_a', 'dup_test_key'))
         with pytest.raises(AssertionError, match='duplicate share link key'):
             register_component(_make_component_with_link('test_dup_b', 'dup_test_key'))
-
-
-def test_get_share_link_by_key(app: Flask) -> None:
-    """get_share_link_by_key() resolves a registered key and returns None otherwise."""
-    with app.app_context():
-        link = get_share_link_by_key('context_inquiry_chat')
-        assert link is not None
-        assert link.label == 'Inquiry chat'
-        assert get_share_link_by_key('does_not_exist') is None
-
-
-

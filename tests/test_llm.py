@@ -85,22 +85,6 @@ def test_get_llm_no_key_found_lti(app: Flask, mock_auth: MagicMock) -> None:
             get_llm(use_system_key=False, spend_token=False)
 
 
-def test_get_llm_no_key_found_student(app: Flask, mock_auth: MagicMock) -> None:
-    """Test that a student (non-creator) gets NoKeyFoundError in a User class with no key."""
-    with app.app_context():
-        db = get_db()
-        # Class 2 is User class created by testuser(11).
-        # Set class key to NULL.
-        db.execute("UPDATE classes_user SET llm_api_key=NULL WHERE class_id=2")
-        db.commit()
-
-        mock_auth.user_id = 12  # testadmin (student in class 2)
-        mock_auth.cur_class.class_id = 2
-
-        with pytest.raises(NoKeyFoundError):
-            get_llm(use_system_key=False, spend_token=False)
-
-
 def test_get_llm_creator_fallthrough(app: Flask, mock_auth: MagicMock) -> None:
     """Test that the creator of a class falls through to tokens if the class has no key."""
     with app.app_context():

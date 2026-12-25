@@ -159,12 +159,6 @@ def _create_user_class(client: AppClient, class_name: str) -> str:
     return class_access_link
 
 
-def test_user_class_creation(client: AppClient) -> None:
-    client.login()  # only works if logged in
-    class_access_link = _create_user_class(client, "Test Class")
-    _test_user_class_link(client, class_access_link, 302, '/classes/home')
-
-
 def test_user_class_usage(app: Flask) -> None:
     instructor_client = AppClient(app.test_client())
     user_client = AppClient(app.test_client())

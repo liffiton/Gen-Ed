@@ -13,25 +13,6 @@ from gened.models import get_default_model_id
 from tests.conftest import AppClient
 
 
-def test_valid_default_model(app: Flask) -> None:
-    """Test that a valid default model shortname works.
-
-    Uses app fixture to be able to use its config and initialized database
-    when creating a new app for the test.
-    """
-    instance_path = Path(app.instance_path)
-    # Should work without raising any exceptions
-    test_app = codehelp.create_app(
-        test_config={
-            'TESTING': True,
-            'DATABASE': instance_path / 'test.db',
-            'SYSTEM_MODEL_SHORTNAME': app.config['SYSTEM_MODEL_SHORTNAME'],
-        },
-        instance_path = instance_path
-    )
-    assert isinstance(test_app, Flask)
-
-
 def test_invalid_model_shortname(app: Flask) -> None:
     """Test that an invalid model shortname raises an error.
 

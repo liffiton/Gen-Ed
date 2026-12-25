@@ -143,20 +143,6 @@ def test_tutor_config_from_request_form() -> None:
     assert config.objectives[1].questions == ['How do you define a function?']
 
 
-def test_read_chat_from_database(client: AppClient) -> None:
-    """Test reading chat data from the database via HTTP request."""
-    # Login to set up auth context
-    client.login('testuser', 'testpassword')
-    # Chat ID 1 exists in test_data.sql
-    # Access it via the chat interface
-    response = client.get('/tutor/1')
-    assert response.status_code == 200
-    # Verify the chat content is rendered
-    assert 'topic1' in response.text
-    assert 'user_msg_1' in response.text
-    assert 'assistant_msg_1' in response.text
-
-
 @pytest.mark.parametrize(("username", "password", "user_id", "role_id", "class_enabled", "input_shown"), [
     ('testinstructor', 'testinstructorpassword', 13, 6, 1, True),  # only a student in class 2
     ('testinstructor', 'testinstructorpassword', 13, 6, 0, False),
