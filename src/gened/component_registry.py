@@ -9,6 +9,7 @@ from typing import TypeGuard
 from flask import current_app
 
 from . import app_data
+from .access import RequireComponent, check_access
 from .class_config.types import ConfigItem, ConfigShareLink, ConfigTable
 from .components import GenEdComponent
 
@@ -78,9 +79,7 @@ def _check_share_link_keys() -> None:
     """
     owners: dict[str, str] = {}
     for c in get_component_registry().values():
-        if c.config_table is None:
-            continue
-        for link in c.config_table.share_links:
+        for link in c.share_links:
             assert SHARE_LINK_KEY_RE.fullmatch(link.key), (
                 f"invalid share link key {link.key!r} in component {c.name!r} "
                 f"(keys must match {SHARE_LINK_KEY_RE.pattern!r})"
@@ -115,12 +114,36 @@ def get_share_link_by_key(key: str) -> ConfigShareLink | None:
     most one link can match.
     """
     for c in get_registered_components():
-        if c.config_table is None:
-            continue
-        for link in c.config_table.share_links:
+        for link in c.share_links:
             if link.key == key:
                 return link
     return None
+
+
+def get_available_config_tables() -> list[ConfigTable[ConfigItem]]:
+    """Return the config tables that can be used in the current context.
+
+    A table is only usable if the component it belongs to is available and
+    enabled and the table's own availability requirements are met.
+    """
+    return [
+        table for c in get_registered_components()
+        if (table := c.config_table) is not None
+        and check_access(RequireComponent(c.name), *table.availability_requirements)
+    ]
+
+
+def get_available_share_links(table: ConfigTable[ConfigItem]) -> list[ConfigShareLink]:
+    """Return the share links for items in the given table that can be used in the current context.
+
+    A link is only usable if the component providing it is available and
+    enabled and the link's own extra requirements are met.
+    """
+    return [
+        link for c in get_registered_components() for link in c.share_links
+        if link.table.name == table.name
+        and check_access(RequireComponent(c.name), *link.extra_requirements)
+    ]
 
 
 def get_registered_components() -> Iterable[GenEdComponent]:
@@ -130,5 +153,5 @@ def get_registered_components() -> Iterable[GenEdComponent]:
 def get_navbar_components() -> list[GenEdComponent]:
     return [
         c for c in get_registered_components()
-        if c.is_available() and c.is_enabled() and c.main_endpoint
+        if c.main_endpoint and check_access(RequireComponent(c.name))
     ]

@@ -20,6 +20,7 @@ from werkzeug.test import TestResponse
 
 import codehelp
 from gened.auth import get_auth
+from gened.base import GenEdAppBuilder
 from gened.db import get_db
 from gened.db_admin import init_db
 from gened.testing.mocks import mock_async_completion, mock_completion
@@ -86,6 +87,16 @@ def create_test_app(instance_path: Path) -> Flask:
             'AGE_PUBLIC_KEY': None,  # ignore any key in the environment or .env, so backups are not encrypted
         },
         instance_path=instance_path,
+    )
+
+
+def make_test_builder(instance_path: Path) -> GenEdAppBuilder:
+    """ Create a builder for a minimal app with no components registered. """
+    # 'components' is only used as an import name with no schema or migrations of its own
+    return GenEdAppBuilder(
+        'components',
+        {'TESTING': True, 'APPLICATION_TITLE': 'Test', 'DATABASE_NAME': TEST_DB_NAME, 'DOCS_DIR': instance_path},
+        instance_path,
     )
 
 

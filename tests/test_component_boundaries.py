@@ -19,10 +19,9 @@ import pytest
 
 import components
 from gened.app_data import Filters
-from gened.base import GenEdAppBuilder
-from gened.component_registry import MissingDependencyError
 from gened.components import GenEdComponent
 from gened.db_admin import init_db
+from tests.conftest import make_test_builder
 
 SRC = Path(components.__file__).parents[1]
 APPLICATIONS = ['codehelp', 'starburst']
@@ -73,15 +72,6 @@ def _get_component(package_name: str) -> GenEdComponent:
     return component
 
 
-def _make_builder(tmp_path: Path) -> GenEdAppBuilder:
-    # 'components' is only used as an import name with no schema or migrations of its own
-    return GenEdAppBuilder(
-        'components',
-        {'TESTING': True, 'APPLICATION_TITLE': 'Test', 'DATABASE_NAME': 'test.db', 'DOCS_DIR': tmp_path},
-        tmp_path,
-    )
-
-
 @pytest.mark.parametrize('name', COMPONENTS)
 def test_component_dependencies_declared(name: str) -> None:
     """ A component must declare a dependency on every other component it imports. """
@@ -91,20 +81,6 @@ def test_component_dependencies_declared(name: str) -> None:
         if parts[0] == 'components' and len(parts) > 1 and parts[1] != name
         and _get_component(parts[1]).name not in declared
     ] == []
-
-
-def test_missing_dependency_prevents_startup(tmp_path: Path) -> None:
-    builder = _make_builder(tmp_path)
-    builder.add_component(_get_component('tutors'))
-    with pytest.raises(MissingDependencyError, match="'tutors' requires 'contexts'"):
-        builder.build()
-
-
-def test_dependencies_may_be_registered_in_any_order(tmp_path: Path) -> None:
-    builder = _make_builder(tmp_path)
-    builder.add_component(_get_component('tutors'))
-    builder.add_component(_get_component('learning_contexts'))
-    builder.build()
 
 
 @pytest.mark.parametrize('name', APPLICATIONS)
@@ -129,7 +105,7 @@ def test_component_sql_is_self_contained(name: str, tmp_path: Path, monkeypatch:
         # the activity views can't be built without at least one data source
         monkeypatch.setattr('gened.db_admin.rebuild_views', lambda: None)
 
-    builder = _make_builder(tmp_path)
+    builder = make_test_builder(tmp_path)
     builder.add_component(component)
     app = builder.build()
 

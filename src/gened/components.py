@@ -15,7 +15,7 @@ from .access import (
     control_blueprint_access,
 )
 from .auth import get_auth
-from .class_config.types import ConfigItem, ConfigTable
+from .class_config.types import ConfigItem, ConfigShareLink, ConfigTable
 from .db import get_db
 
 
@@ -65,6 +65,9 @@ class GenEdComponent:
     data_source: app_data.DataSource | None = None
     # set up a table in the class configuration screen for configuring items for this component
     config_table: ConfigTable[ConfigItem] | None = None
+    # links to this component's pages to offer for items in a config table (its own or a dependency's)
+    # only offered when this component is available and enabled
+    share_links: tuple[ConfigShareLink, ...] = ()
     # add a time series chart to the top of the admin dashboard
     admin_chart: app_data.ChartGenerator | None = None
     # register a DeletionHandler to properly delete or anonymize data for this component when deleting a user or class

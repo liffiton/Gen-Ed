@@ -158,6 +158,9 @@ These rules keep components independent.  They are enforced by `mypy` and
 - **Dependencies:** A component that imports from another must list that
   component's `name` (not its package name) in `dependencies`.  An application
   that registers a component without its dependencies will fail at startup.
+- **Share links:** The component that provides a page registers any share links
+  to it (in `share_links`), even for items in another component's config table.
+  A component should not refer to the components that depend on it.
 - **Direction:** `gened` never imports from components or applications, and
   components never import from applications.
 - **Data:** A component's SQL uses only its own tables and those in

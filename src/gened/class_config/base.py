@@ -21,9 +21,13 @@ from flask import (
 )
 from werkzeug.wrappers.response import Response
 
-from gened.access import Access, check_access, control_blueprint_access
+from gened.access import Access, control_blueprint_access
 from gened.auth import get_auth, get_auth_class
-from gened.component_registry import get_registered_components
+from gened.component_registry import (
+    get_available_config_tables,
+    get_available_share_links,
+    get_registered_components,
+)
 from gened.db import get_db
 from gened.llm import LLM, get_models, with_llm
 from gened.redir import safe_redirect
@@ -100,19 +104,17 @@ def get_table_template_context(table: ConfigTable[ConfigItem]) -> dict[str, Any]
     """, [class_id, table.name]).fetchall()
     items = [dict(c) for c in items]  # for conversion to json
 
+    share_links = get_available_share_links(table)
+
     # add pre-generated URLs for actions and share links
     # (done here b/c it's awkward to do this in the template with some info from Jinja and some from JS)
     for item in items:
         item['url_edit'] = url_for('class_config.table.crud.edit_item_form', table_name=table.name, item_id=item['id'])
         item['url_copy'] = url_for('class_config.table.crud.copy_item', table_name=table.name, item_id=item['id'])
         item['url_delete'] = url_for('class_config.table.crud.delete_item', table_name=table.name, item_id=item['id'])
-        item['share_links'] = []
-        for share_link in table.share_links:
-            if check_access(*share_link.extra_requirements):
-                item['share_links'].append({
-                    'url': share_link.render_url(item),
-                    'label': share_link.label}
-                )
+        item['share_links'] = [
+            {'url': link.render_url(item['name']), 'label': link.label} for link in share_links
+        ]
 
     assert auth.user
     copyable_courses = _get_instructor_courses(auth.user.id, class_id, table.name)
@@ -153,21 +155,12 @@ def config_form() -> str:
     models = get_models(plus_id=class_row['model_id'])
 
     # Add config sections for registered components
-    extra_sections_data = []
-    components = get_registered_components()
-    for component in components:
-        if not (config_table := component.config_table):
-            continue
-        if not check_access(*config_table.availability_requirements):
-            continue
+    extra_sections_data = [
+        {'template_name': 'config_table_fragment.html', 'ctx': get_table_template_context(table)}
+        for table in get_available_config_tables()
+    ]
 
-        extra_section = {
-            'template_name': 'config_table_fragment.html',
-            'ctx': get_table_template_context(config_table),
-        }
-        extra_sections_data.append(extra_section)
-
-    toggleable_components = [c for c in components if not c.always_enabled]
+    toggleable_components = [c for c in get_registered_components() if not c.always_enabled]
 
     return render_template(
         "instructor_class_config.html",
@@ -337,12 +330,10 @@ def _lti_select_options(table: ConfigTable[Any], class_id: int | None, app_title
         row['id']: (row['available'], bool(row['is_available'])) for row in avail_rows
     }
 
+    share_links = get_available_share_links(table)
     options: list[dict[str, str]] = []
     for item in table.get_items():  # all items, incl. not-yet-available
-        for link in table.share_links:
-            if not check_access(*link.extra_requirements):
-                continue
-
+        for link in share_links:
             # https://developerdocs.instructure.com/services/canvas/external-tools/lti/file.content_item
             content_item = {
                 "@type": "LtiLinkItem",
@@ -395,10 +386,7 @@ def lti_content_select() -> Response | str:
     auth = get_auth()
     class_id = auth.cur_class.class_id if auth.cur_class else None
     sections: list[dict[str, Any]] = []
-    for component in get_registered_components():
-        table = component.config_table
-        if table is None or not check_access(*table.availability_requirements):
-            continue
+    for table in get_available_config_tables():
         options = _lti_select_options(table, class_id, app_title)
         if options:
             sections.append({'display_name': table.display_name, 'options': options})

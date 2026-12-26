@@ -4,8 +4,7 @@
 
 from jinja2 import Environment
 
-from gened.access import RequireComponent
-from gened.class_config.types import ConfigShareLink, ConfigTable
+from gened.class_config.types import ConfigTable
 
 from .model import ContextConfig
 
@@ -27,20 +26,4 @@ contexts_config_table = ConfigTable(
     display_name_plural='contexts',
     help_text=context_config_help,
     edit_form_template='context_edit_form.html',
-    share_links=[
-        ConfigShareLink(
-            key='context_help_form',
-            label='Help form',
-            endpoint='helper.help_form',
-            args={'class_id', 'ctx_name'},
-            extra_requirements=(RequireComponent('code_queries'), ),
-        ),
-        ConfigShareLink(
-            key='context_inquiry_chat',
-            label='Inquiry chat',
-            endpoint='tutors.new_chat_form',
-            args={'class_id', 'ctx_name'},
-            extra_requirements=(RequireComponent('tutors', feature='inquiry'), ),
-        ),
-    ]
 )

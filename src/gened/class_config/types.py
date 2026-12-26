@@ -4,7 +4,7 @@
 
 from collections.abc import Iterable
 from sqlite3 import Row
-from typing import Any, Generic, Literal, Self, TypeVar
+from typing import Any, Generic, Self, TypeVar
 
 import msgspec
 from flask import Blueprint, current_app, url_for
@@ -81,32 +81,6 @@ class ConfigItem(msgspec.Struct):
         return msgspec.json.encode(self.to_dict()).decode()
 
 
-class ConfigShareLink(msgspec.Struct, frozen=True, kw_only=True):
-    # Stable slug identifying this share link.  Used (together with the
-    # config table name) in LTI deep-link launch URLs (the `dl_link` query
-    # arg) to name a *specific* link, because a single item type can map to
-    # several links with the same argument shape (e.g. 'context' -> 'Help
-    # form' / 'Inquiry chat'), so the link cannot be identified by its args
-    # alone.  Keys persist in URLs stored by the LMS; do not change them
-    # once in use.  Must match [a-z0-9_]+ and be globally unique across
-    # components (both enforced at component registration).
-    key: str
-    label: str
-    endpoint: str
-    args: set[Literal['class_id', 'ctx_name', 'tutor_name']]
-    extra_requirements: Iterable[AccessControl] = ()
-
-    def render_url(self, item: dict[str, Any]) -> str:
-        kwargs: dict[str, str] = dict()
-        for arg in self.args:
-            match arg:
-                case 'class_id':
-                    kwargs[arg] = str(get_auth_class().class_id)
-                case 'ctx_name' | 'tutor_name':
-                    kwargs[arg] = item['name']
-        return url_for(self.endpoint, _external=True, **kwargs)
-
-
 class ConfigTable(msgspec.Struct, Generic[C_co], frozen=True, kw_only=True):
     name: str
     config_item_class: type[C_co]
@@ -114,7 +88,6 @@ class ConfigTable(msgspec.Struct, Generic[C_co], frozen=True, kw_only=True):
     display_name_plural: str
     help_text: Template | str | None = None
     edit_form_template: str
-    share_links: Iterable[ConfigShareLink] = ()
     extra_routes: Blueprint | None = None
     availability_requirements: Iterable[AccessControl] = ()
 
@@ -191,3 +164,32 @@ class ConfigTable(msgspec.Struct, Generic[C_co], frozen=True, kw_only=True):
             return None
 
         return self.config_item_class.from_row(row)
+
+
+class ConfigShareLink(msgspec.Struct, frozen=True, kw_only=True):
+    """ A link to a page for a specific item in a config table.
+
+    Registered by the component that provides the page (see
+    `GenEdComponent.share_links`), which may not be the one that owns the table.
+    """
+    # The config table whose items this links to.
+    table: ConfigTable[ConfigItem]
+    # Stable slug identifying this share link.  Used (together with the
+    # config table name) in LTI deep-link launch URLs (the `dl_link` query
+    # arg) to name a *specific* link, because a single table can have several
+    # links (e.g. 'context' -> 'Help form' / 'Inquiry chat').  Keys persist in
+    # URLs stored by the LMS; do not change them once in use.  Must match
+    # [a-z0-9_]+ and be globally unique across components (both enforced at
+    # component registration).
+    key: str
+    label: str
+    endpoint: str
+    # The endpoint's parameter that takes the item's name (it must also accept `class_id`).
+    item_name_arg: str
+    extra_requirements: Iterable[AccessControl] = ()
+
+    def render_url(self, item_name: str) -> str:
+        return url_for(
+            self.endpoint, _external=True,
+            class_id=get_auth_class().class_id, **{self.item_name_arg: item_name},
+        )

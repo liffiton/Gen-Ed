@@ -674,25 +674,30 @@ def test_lti_deep_link_table_unavailable(app: Flask, client: AppClient) -> None:
     assert "The linked content could not be opened" in result.text
 
 
-def test_lti_deep_link_link_access_denied(app: Flask, client: AppClient) -> None:
-    # a deep link whose share link's extra requirements are not met (the
-    # inquiry feature is disabled for the class) falls back
+@pytest.mark.parametrize(('disabled', 'dl_link'), [
+    # the share link's extra requirements are not met
+    ('tutors:inquiry', 'context_inquiry_chat'),
+    # the component providing the share link is disabled
+    ('code_queries', 'context_help_form'),
+])
+def test_lti_deep_link_link_access_denied(app: Flask, client: AppClient, disabled: str, dl_link: str) -> None:
+    # a deep link that cannot be used in the launched class falls back
     with app.app_context():
         db = get_db()
         db.execute(
             "INSERT INTO class_components (class_id, component_name, enabled) VALUES (?, ?, ?)",
-            [1, 'tutors:inquiry', 0],
+            [1, disabled, 0],
         )
         db.commit()
     lti = LTIConsumer('consumer.domain', 'seecrits1')
     uri, headers, body = lti.generate_launch_request(
         "Student", context_id="ctx_id",
-        query="dl_table=context&dl_link=context_inquiry_chat&content_id=1",
+        query=f"dl_table=context&dl_link={dl_link}&content_id=1",
     )
     result = client.post(uri, headers=headers, data=body)
     assert result.status_code == 302
     with app.test_request_context():
         assert result.location == url_for(app.config['DEFAULT_LOGIN_ENDPOINT'])
-    result = client.get(result.location)
+    result = client.get(result.location, follow_redirects=True)  # class home redirects if only one tool is enabled
     assert result.status_code == 200
     assert "The linked content could not be opened" in result.text

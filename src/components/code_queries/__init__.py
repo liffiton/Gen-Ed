@@ -2,6 +2,8 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from components.learning_contexts import contexts_config_table
+from gened.class_config.types import ConfigShareLink
 from gened.components import GenEdComponent
 
 from .data import QueriesDeletionHandler, gen_query_charts, queries_data_source
@@ -17,6 +19,15 @@ gened_component = GenEdComponent(
     icon="svg_qmark_circle",
     main_endpoint="helper.help_form",
     data_source=queries_data_source,
+    share_links=(
+        ConfigShareLink(
+            table=contexts_config_table,
+            key='context_help_form',
+            label='Help form',
+            endpoint='helper.help_form',
+            item_name_arg='ctx_name',
+        ),
+    ),
     admin_chart=gen_query_charts,
     deletion_handler=QueriesDeletionHandler,
     schema_file="schema.sql",

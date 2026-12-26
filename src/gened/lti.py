@@ -20,7 +20,6 @@ from pylti.flask import LTI  # type: ignore[import-untyped]
 from pylti.flask import lti as lti_flask
 from werkzeug.wrappers.response import Response
 
-from .access import check_access
 from .auth import (
     LoginData,
     RoleType,
@@ -30,6 +29,8 @@ from .auth import (
 )
 from .classes import get_or_create_lti_class
 from .component_registry import (
+    get_available_config_tables,
+    get_available_share_links,
     get_component_config_table_by_name,
     get_share_link_by_key,
 )
@@ -79,7 +80,8 @@ def _resolve_deep_link(dl_table: str, dl_link: str, content_id: str, class_id: i
 
     The launch URL's query args name a config item and the specific share link
     that produced the deep link.  The item must exist in the launched class,
-    and both the table's and the link's access requirements must be met.  The
+    and both the table and the link must be available there (their access
+    requirements met, and the components providing them enabled).  The
     target endpoint always comes from the registered ConfigShareLink
     definition, never from the request.  Deep links to items that are not yet
     marked available are allowed (the item is served, not gated).
@@ -96,15 +98,15 @@ def _resolve_deep_link(dl_table: str, dl_link: str, content_id: str, class_id: i
 
     # Share link keys are globally unique, so the link must be checked against
     # the named table (a mismatched pair would otherwise resolve cross-table).
-    if link.key not in {share_link.key for share_link in table.share_links}:
+    if link.table.name != table.name:
         current_app.logger.warning(f"LTI deep link failed: dl_link {dl_link!r} does not belong to dl_table {dl_table!r} (class {class_id})")
         return None
 
-    if not check_access(*table.availability_requirements):
+    if table not in get_available_config_tables():
         current_app.logger.warning(f"LTI deep link failed: dl_table {dl_table!r} not available (class {class_id})")
         return None
 
-    if not check_access(*link.extra_requirements):
+    if link not in get_available_share_links(table):
         current_app.logger.warning(f"LTI deep link failed: dl_link {dl_link!r} access denied (class {class_id})")
         return None
 
@@ -119,7 +121,7 @@ def _resolve_deep_link(dl_table: str, dl_link: str, content_id: str, class_id: i
         current_app.logger.warning(f"LTI deep link failed: no {dl_table!r} item with id {item_id} in class {class_id}")
         return None
 
-    return link.render_url({'name': item.name})
+    return link.render_url(item.name)
 
 
 def _validate_launch() -> LTILaunchData:

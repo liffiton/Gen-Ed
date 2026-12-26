@@ -20,7 +20,7 @@ from gened.app_data import (
     Filters,
 )
 from gened.auth import get_auth
-from gened.class_config.types import ConfigShareLink, ConfigTable
+from gened.class_config.types import ConfigTable
 from gened.db import get_db
 from gened.tables import Col, DataTableSpec, NumCol, TimeCol, UserCol
 
@@ -40,14 +40,6 @@ guided_tutor_config_table = ConfigTable(
     display_name_plural='focused tutors',
     help_text=Markup("<p>Instructors can design Focused Tutors for students with pre-defined learning objectives and assessment questions (e.g., to be used as reinforcement and/or low-stakes assessments following a reading or video).</p>"),
     edit_form_template='guided_tutor_edit_form.html',
-    share_links=[
-        ConfigShareLink(
-            key='focused_tutor_chat',
-            label='Focused tutor chat',
-            endpoint='tutors.new_chat_form',
-            args={'class_id', 'tutor_name'},
-        ),
-    ],
     extra_routes=guided_bp,
     availability_requirements=(RequireComponent('tutors', feature='guided'), ),
 )

@@ -2,6 +2,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from components.learning_contexts import contexts_config_table
+from gened.access import RequireComponent
+from gened.class_config.types import ConfigShareLink
 from gened.components import ComponentFeature, GenEdComponent
 
 from .chat import bp as bp
@@ -30,6 +33,24 @@ gened_component = GenEdComponent(
     features=(
         ComponentFeature(name="inquiry", display_name="Inquiry Chats", description="Students can initiate Inquiry Chats about any topic of question of interest to them."),
         ComponentFeature(name="guided", display_name="Focused Tutors", description="Instructors can design Focused Tutors for students with pre-defined learning objectives and assessment questions (e.g., to be used as reinforcement and/or low-stakes assessments following a reading or video)."),
+    ),
+    share_links=(
+        ConfigShareLink(
+            table=contexts_config_table,
+            key='context_inquiry_chat',
+            label='Inquiry chat',
+            endpoint='tutors.new_chat_form',
+            item_name_arg='ctx_name',
+            extra_requirements=(RequireComponent('tutors', feature='inquiry'), ),
+        ),
+        ConfigShareLink(
+            table=guided_tutor_config_table,
+            key='focused_tutor_chat',
+            label='Focused tutor chat',
+            endpoint='tutors.new_chat_form',
+            item_name_arg='tutor_name',
+            extra_requirements=(RequireComponent('tutors', feature='guided'), ),
+        ),
     ),
 )
 
