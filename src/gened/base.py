@@ -41,6 +41,7 @@ from . import (
 )
 from .class_config import base as class_config
 from .component_registry import (
+    check_dependencies,
     get_navbar_components,
     get_registered_components,
     register_component,
@@ -312,6 +313,7 @@ class GenEdAppBuilder:
         app = self._app
 
         with app.app_context():
+            check_dependencies()
             components = get_registered_components()
 
         # register blueprints (core + any component blueprints)

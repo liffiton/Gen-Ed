@@ -16,6 +16,11 @@ from .components import GenEdComponent
 SHARE_LINK_KEY_RE = re.compile(r'[a-z0-9_]+')
 
 
+class MissingDependencyError(Exception):
+    def __init__(self, missing: list[str]):
+        super().__init__(f"Component dependencies not registered: {'; '.join(missing)}.  Add them with builder.add_component().")
+
+
 ################################
 # Component registry interface
 #
@@ -49,6 +54,20 @@ def register_component(component: GenEdComponent) -> None:
 
     registry[component.name] = component
     _check_share_link_keys()
+
+
+def check_dependencies() -> None:
+    """Raise MissingDependencyError if any registered component depends on one that is not registered.
+
+    To be called once all components are registered, so they can be registered in any order.
+    """
+    registry = get_component_registry()
+    missing = [
+        f"{c.name!r} requires {name!r}"
+        for c in registry.values() for name in c.dependencies if name not in registry
+    ]
+    if missing:
+        raise MissingDependencyError(missing)
 
 
 def _check_share_link_keys() -> None:

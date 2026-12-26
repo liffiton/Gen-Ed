@@ -155,6 +155,9 @@ These rules keep components independent.  They are enforced by `mypy` and
   modules inside it.  The `__all__` list in its `__init__.py` is its public
   interface; to share something else, add it there.  This applies to
   applications, too.
+- **Dependencies:** A component that imports from another must list that
+  component's `name` (not its package name) in `dependencies`.  An application
+  that registers a component without its dependencies will fail at startup.
 - **Direction:** `gened` never imports from components or applications, and
   components never import from applications.
 - **Data:** A component's SQL uses only its own tables and those in

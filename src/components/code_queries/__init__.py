@@ -12,6 +12,7 @@ gened_component = GenEdComponent(
     name="code_queries",
     display_name="CS Q&A",
     description="Ask an LLM for help with computer science and programming issues like planning, debugging, and understanding.  The response includes guardrails to avoid providing solution code.",
+    dependencies=("contexts", ),
     blueprint=bp,
     icon="svg_qmark_circle",
     main_endpoint="helper.help_form",

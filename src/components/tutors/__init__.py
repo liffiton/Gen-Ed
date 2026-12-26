@@ -17,6 +17,7 @@ gened_component = GenEdComponent(
     name="tutors",
     display_name="Tutors",
     description="Chat with an LLM configured to interact as a tutor focused on teaching and learning.",
+    dependencies=("contexts", ),
     blueprint=bp,
     icon="svg_messages_square",
     main_endpoint="tutors.new_chat_form",

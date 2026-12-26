@@ -45,6 +45,9 @@ class GenEdComponent:
     description: str
 
     # ..all items below here are optionally specified..
+    # names of other components that must be registered in any application using this one
+    # (checked when the application is built; registration order does not matter)
+    dependencies: tuple[str, ...] = ()
     # "subcomponents" or "features" that can be enabled/disabled independently
     features: Iterable[ComponentFeature] = ()
     # register the component's own routes or use this just to register a template folder
