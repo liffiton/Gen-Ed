@@ -116,44 +116,51 @@ general user- and class-management code provided by Gen-Ed.
 
 ### src/components/[component]/
 
-Each component is defined in its own subpackage under `src/components/`. A
-component encapsulates a specific piece of functionality (e.g., a query
-interface, a tutor) that can be reused across different Gen-Ed applications.
+Each component is a subpackage that encapsulates one piece of functionality
+(e.g., a query interface, a tutor) for use in any Gen-Ed application.  Its
+`__init__.py` defines and exports `gened_component`, a `GenEdComponent` object
+that tells the framework everything it needs to know about the component.  See
+`src/gened/components.py` for the available fields.
 
-A component is integrated into an application via a `GenEdComponent` object,
-which should be defined in and exported from the component's `__init__.py`
-file. This object tells the `GenEdAppBuilder` how to wire the component into
-the application.
+A component typically also includes some of:
+  routes.
+- **`schema.sql`**: The database schema for the component's own tables.
+- **`data.py`** or similar: Data sources, admin charts, and data deletion
+  handlers.
+- **`helper.py`** or similar: Core logic, including the Flask Blueprint for its
+- **`prompts.py`**: Prompts for use with LLMs.
+- **`migrations/`**: Database migration scripts.
+- **`templates/`**: Jinja2 templates.
 
-A typical component directory includes:
-- **`__init__.py`**: Defines and exports the `gened_component` object.
-- **`helper.py`** or similar: Contains the component's core logic, including
-  the Flask Blueprint for its routes.
-- **`data.py`** or similar: Defines data sources, admin charts, and data
-  deletion handlers for the component.
-- **`prompts.py`** (if applicable): Contains prompts for use with LLMs.
-- **`schema.sql`** (if applicable): The database schema for any tables the
-  component requires.
-- **`migrations/`** (if applicable): A directory for database migration
-  scripts.
-- **`templates/`**: A directory for the component's Jinja2 templates.
+To create a component, add a new directory with this structure, then pass its
+`gened_component` to `builder.add_component()` in each application that should
+use it (in `src/[application]/__init__.py`).
 
-The `GenEdComponent` object is a dataclass that aggregates all the pieces of
-the component that the Gen-Ed framework needs to know about. See
-`src/gened/components.py` for the definition and use of its parameters.
+#### Access Control
 
-To create a new component, a developer can create a new directory in
-`src/components`, structure it as described above, and then add its
-`gened_component` to the desired application in `src/[application]/__init__.py`
-using `builder.add_component()`.  A component's routes are protected
-automatically: when the component's blueprint is passed to the
-`GenEdComponent` object, all of its routes are wrapped with
-`RequireComponent` (see `__post_init__` in `src/gened/components.py`), since
-components and their features can be enabled/disabled on a per-class basis.
-Routes that are not part of the component's blueprint, or that need finer
-per-route controls, should be protected manually using the access controls in
-`src/gened/access.py` (e.g., `control_blueprint_access`, `RequireComponent`,
-`route_requires`).
+Components and their features can be enabled or disabled per class.  All routes
+in the component's `blueprint` and its config table's `extra_routes` are
+automatically protected with `RequireComponent`, so they are only accessible
+when the component is available and enabled.  Protect any other routes, or add
+finer per-route controls, using `src/gened/access.py` (e.g., `route_requires`,
+`control_blueprint_access`).
+
+#### Component Boundaries
+
+These rules keep components independent.  They are enforced by `mypy` and
+`tests/test_component_boundaries.py`, except as noted:
+
+- **Imports:** Import from another component's package (e.g.,
+  `from components.learning_contexts import ContextConfig`), never from the
+  modules inside it.  The `__all__` list in its `__init__.py` is its public
+  interface; to share something else, add it there.  This applies to
+  applications, too.
+- **Direction:** `gened` never imports from components or applications, and
+  components never import from applications.
+- **Data:** A component's SQL uses only its own tables and those in
+  `schema_common.sql`.  If it needs another component's table, reconsider which
+  one should own the table, or have the owner export a function that provides
+  the data.  *SQL in routes and migrations is not checked automatically.*
 
 
 ## Development
