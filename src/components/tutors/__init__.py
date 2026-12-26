@@ -27,10 +27,10 @@ gened_component = GenEdComponent(
     deletion_handler=TutorsDeletionHandler,
     schema_file="schema.sql",
     migrations_dir="migrations",
-    features=[
+    features=(
         ComponentFeature(name="inquiry", display_name="Inquiry Chats", description="Students can initiate Inquiry Chats about any topic of question of interest to them."),
         ComponentFeature(name="guided", display_name="Focused Tutors", description="Instructors can design Focused Tutors for students with pre-defined learning objectives and assessment questions (e.g., to be used as reinforcement and/or low-stakes assessments following a reading or video)."),
-    ],
+    ),
 )
 
 __all__ = [

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 
 from flask import Blueprint
@@ -20,9 +19,15 @@ from .class_config.types import ConfigItem, ConfigTable
 from .db import get_db
 
 
+class UnknownFeatureError(Exception):
+    def __init__(self, component_name: str, feature: str):
+        super().__init__(f"Component {component_name!r} has no feature named {feature!r}.")
+
+
 @dataclass(frozen=True, kw_only=True)
 class ComponentFeature:
     # name/slug for referencing this feature -- will be in a namespace, referenced as "component:feature"
+    # do not change this once in use or database entries will become out of sync
     name: str
 
     # name/description to be shown to users
@@ -49,7 +54,8 @@ class GenEdComponent:
     # (checked when the application is built; registration order does not matter)
     dependencies: tuple[str, ...] = ()
     # "subcomponents" or "features" that can be enabled/disabled independently
-    features: Iterable[ComponentFeature] = ()
+    # refer to them in access controls with `RequireComponent(COMPONENT_NAME, feature=FEATURE_NAME)`
+    features: tuple[ComponentFeature, ...] = ()
     # register the component's own routes or use this just to register a template folder
     blueprint: Blueprint | None = None
     # configuration for links to the component
@@ -74,7 +80,7 @@ class GenEdComponent:
     # Other checks can be added manually to specific routes.
     # default: login required
     # NOTE: 'available' is independent from 'enabled.'
-    availability_requirements: tuple[AccessControl] = (Access.LOGIN, )
+    availability_requirements: tuple[AccessControl, ...] = (Access.LOGIN, )
 
     # is this component always enabled (True) or
     # enabled by default but can be disabled per-class by the instructor (False)
@@ -94,6 +100,10 @@ class GenEdComponent:
         """
         Returns True if this component (and optionally a specific feature) is enabled in the current class.
         """
+        if feature is not None and feature not in {f.name for f in self.features}:
+            # Don't let an unknown feature (e.g., a typo), which instructors can't disable, count as enabled.
+            raise UnknownFeatureError(self.name, feature)
+
         if self.always_enabled:
             return True
 
