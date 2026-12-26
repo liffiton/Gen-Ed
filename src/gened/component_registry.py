@@ -65,10 +65,21 @@ def check_dependencies() -> None:
     registry = get_component_registry()
     missing = [
         f"{c.name!r} requires {name!r}"
-        for c in registry.values() for name in c.dependencies if name not in registry
+        for c in registry.values() for name in c.all_dependencies if name not in registry
     ]
     if missing:
         raise MissingDependencyError(missing)
+
+
+def has_active_dependent(name: str) -> bool:
+    """Return True if any component or feature that depends on the named component is available and enabled."""
+    for c in get_registered_components():
+        if name in c.dependencies and check_access(RequireComponent(c.name)):
+            return True
+        for f in c.features:
+            if name in f.dependencies and check_access(RequireComponent(c.name, feature=f.name)):
+                return True
+    return False
 
 
 def _check_share_link_keys() -> None:

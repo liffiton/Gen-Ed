@@ -75,7 +75,7 @@ def _get_component(package_name: str) -> GenEdComponent:
 @pytest.mark.parametrize('name', COMPONENTS)
 def test_component_dependencies_declared(name: str) -> None:
     """ A component must declare a dependency on every other component it imports. """
-    declared = _get_component(name).dependencies
+    declared = _get_component(name).all_dependencies
     assert [
         loc for loc, parts in _imports(f'components.{name}')
         if parts[0] == 'components' and len(parts) > 1 and parts[1] != name

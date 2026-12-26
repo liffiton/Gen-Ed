@@ -34,6 +34,10 @@ class ComponentFeature:
     display_name: str
     description: str
 
+    # names of other components used only by this feature
+    # (see `GenEdComponent.dependencies`; do not repeat them there)
+    dependencies: tuple[str, ...] = ()
+
 
 @dataclass(frozen=True, kw_only=True)
 class GenEdComponent:
@@ -52,6 +56,7 @@ class GenEdComponent:
     # ..all items below here are optionally specified..
     # names of other components that must be registered in any application using this one
     # (checked when the application is built; registration order does not matter)
+    # if only one feature uses a component, list it in that feature's `dependencies` instead
     dependencies: tuple[str, ...] = ()
     # "subcomponents" or "features" that can be enabled/disabled independently
     # refer to them in access controls with `RequireComponent(COMPONENT_NAME, feature=FEATURE_NAME)`
@@ -85,9 +90,10 @@ class GenEdComponent:
     # NOTE: 'available' is independent from 'enabled.'
     availability_requirements: tuple[AccessControl, ...] = (Access.LOGIN, )
 
-    # is this component always enabled (True) or
+    # is this component enabled exactly when any component or feature that
+    # depends on it is available and enabled (True) or
     # enabled by default but can be disabled per-class by the instructor (False)
-    always_enabled: bool = False
+    enabled_by_dependents: bool = False
 
     def __post_init__(self) -> None:
         """
@@ -99,6 +105,11 @@ class GenEdComponent:
         if self.config_table is not None and self.config_table.extra_routes is not None:
             control_blueprint_access(self.config_table.extra_routes, RequireComponent(self.name))
 
+    @property
+    def all_dependencies(self) -> tuple[str, ...]:
+        """ The names of all components used by this component or any of its features. """
+        return self.dependencies + tuple(name for f in self.features for name in f.dependencies)
+
     def is_enabled(self, feature: str | None = None) -> bool:
         """
         Returns True if this component (and optionally a specific feature) is enabled in the current class.
@@ -107,8 +118,9 @@ class GenEdComponent:
             # Don't let an unknown feature (e.g., a typo), which instructors can't disable, count as enabled.
             raise UnknownFeatureError(self.name, feature)
 
-        if self.always_enabled:
-            return True
+        if self.enabled_by_dependents:
+            from .component_registry import has_active_dependent  # noqa: PLC0415 - component_registry imports this module
+            return has_active_dependent(self.name)
 
         auth = get_auth()
         class_id = auth.cur_class.class_id if auth.cur_class else None

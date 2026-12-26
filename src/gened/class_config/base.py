@@ -160,7 +160,7 @@ def config_form() -> str:
         for table in get_available_config_tables()
     ]
 
-    toggleable_components = [c for c in get_registered_components() if not c.always_enabled]
+    toggleable_components = [c for c in get_registered_components() if not c.enabled_by_dependents]
 
     return render_template(
         "instructor_class_config.html",
@@ -283,7 +283,7 @@ def save_component_enabled() -> Response:
     components = get_registered_components()
     component_form = {}
     for component in components:
-        if component.always_enabled:
+        if component.enabled_by_dependents:
             continue
 
         component_form[component.name] = request.form.get(f"{component.name}_enabled", False)

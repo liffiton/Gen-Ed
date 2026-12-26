@@ -145,6 +145,10 @@ when the component is available and enabled.  Protect any other routes, or add
 finer per-route controls, using `src/gened/access.py` (e.g., `route_requires`,
 `control_blueprint_access`).
 
+A component that is only useful to others (e.g., learning contexts) can set
+`enabled_by_dependents`.  Instructors can't toggle it; it is enabled in a class
+whenever a component or feature that depends on it is available and enabled.
+
 #### Component Boundaries
 
 These rules keep components independent.  They are enforced by `mypy` and
@@ -156,8 +160,10 @@ These rules keep components independent.  They are enforced by `mypy` and
   interface; to share something else, add it there.  This applies to
   applications, too.
 - **Dependencies:** A component that imports from another must list that
-  component's `name` (not its package name) in `dependencies`.  An application
-  that registers a component without its dependencies will fail at startup.
+  component's `name` (not its package name) in `dependencies`, or in
+  the `dependencies` of a `ComponentFeature` if only that feature uses it.  An
+  application that registers a component without its dependencies will fail at
+  startup.
 - **Share links:** The component that provides a page registers any share links
   to it (in `share_links`), even for items in another component's config table.
   A component should not refer to the components that depend on it.

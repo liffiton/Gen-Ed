@@ -21,7 +21,7 @@ gened_component = GenEdComponent(
     blueprint=bp,
     config_table=contexts_config_table,
     migrations_dir="migrations",
-    always_enabled=True,  # always on, not toggleable by instructors
+    enabled_by_dependents=True,  # not toggleable by instructors; only useful to components that use contexts
 )
 
 __all__ = [

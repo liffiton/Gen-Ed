@@ -34,6 +34,34 @@ def test_class_config_view(instructor: AppClient) -> None:
         assert f"{header}</h2>" in response.text
 
 
+@pytest.mark.parametrize(('enabled', 'contexts_shown'), [
+    (['code_queries', 'tutors', 'tutors:inquiry', 'tutors:guided'], True),
+    (['code_queries'], True),
+    (['tutors', 'tutors:inquiry'], True),
+    (['tutors', 'tutors:guided'], False),  # focused tutors do not use contexts
+    (['tutors:inquiry'], False),  # the feature's component is disabled
+    ([], False),
+])
+def test_contexts_enabled_only_if_used(instructor: AppClient, enabled: list[str], contexts_shown: bool) -> None:
+    """Tests that contexts can be configured only if a component or feature that uses them is enabled."""
+    response = instructor.post(
+        '/instructor/config/save/component_enabled',
+        data={f'{name}_enabled': 'on' for name in enabled},
+    )
+    assert response.status_code == 302
+
+    response = instructor.get('/instructor/config/')
+    assert response.status_code == 200
+    assert ("Contexts</h2>" in response.text) == contexts_shown
+    assert 'name="contexts_enabled"' not in response.text  # never toggleable itself
+
+    # existing contexts are kept, so they return if a component using them is re-enabled
+    instructor.post('/instructor/config/save/component_enabled', data={'code_queries_enabled': 'on'})
+    response = instructor.get('/instructor/config/')
+    assert "Contexts</h2>" in response.text
+    assert "default2" in response.text
+
+
 @pytest.mark.usefixtures('class2_request_ctx')
 def test_get_items_available_only_filters_by_date() -> None:
     """Tests that get_items(available_only=True) filters out future-dated contexts."""
