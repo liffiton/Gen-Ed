@@ -1,3 +1,4 @@
+from collections.abc import AsyncGenerator
 from http import HTTPStatus
 from typing import Any, TypeAlias
 
@@ -7,7 +8,13 @@ from flask import current_app
 from .auth import get_auth
 
 OpenAIChatMessage: TypeAlias = openai.types.chat.ChatCompletionMessageParam
-ChatStream: TypeAlias = openai.AsyncStream[openai.types.chat.ChatCompletionChunk]
+CompletionUsage: TypeAlias = openai.types.CompletionUsage
+
+MAX_LENGTH_NOTICE = "\n\n[error: maximum length exceeded]"
+
+
+class LLMResponseError(Exception):
+    """ The LLM failed to produce a usable response.  Its message is suitable for showing to users. """
 
 
 class OpenAIClient:
@@ -97,36 +104,59 @@ class OpenAIClient:
         response_txt = choice.message.content or ""
 
         if choice.finish_reason == "length":  # "length" if max_completion_tokens reached
-            response_txt += "\n\n[error: maximum length exceeded]"
+            response_txt += MAX_LENGTH_NOTICE
 
         return response.model_dump(), response_txt.strip()
 
-    async def stream_completion(self, messages: list[OpenAIChatMessage], completion_args: dict[str, Any]) -> ChatStream:
-        """Stream a completion from the LLM.
+    async def stream_completion(self, messages: list[OpenAIChatMessage], completion_args: dict[str, Any]) -> AsyncGenerator[str | CompletionUsage, None]:
+        """Stream a completion from the LLM, yielding pieces of the response text
+        and then the token usage (if the API provides it).
 
         Args:
             messages: A list of chat messages in OpenAI format
             completion_args: A dictionary of additional named arguments to pass to the API
 
-        Returns:
-            An async generator that will yield chunks of the response.
-
-        Note:
-            If an error occurs, the function will raise a RuntimeError with a
-            user-suitable error message.
+        Raises:
+            LLMResponseError: if there is no usable response, due to an API
+            error (when making the request or at any point while streaming),
+            the provider's content filter, or an empty response.
         """
+        is_empty = True
+
         try:
-            stream: ChatStream = await self._client.chat.completions.create(
+            stream: openai.AsyncStream[openai.types.chat.ChatCompletionChunk] = await self._client.chat.completions.create(
                 model=self._model,
                 messages=messages,
                 stream=True,
                 stream_options={'include_usage': True},
                 **completion_args
             )
+            async for chunk in stream:
+                if chunk.choices:
+                    choice = chunk.choices[0]
+                    delta = choice.delta.content or ""
+
+                    if choice.finish_reason == "content_filter":
+                        current_app.logger.error(f"LLM response stopped by content filter (model {self._model})")
+                        msg = "The response was stopped by the LLM provider's content filter.  Please try rephrasing your message."
+                        raise LLMResponseError(msg)
+                    if choice.finish_reason == "length":  # "length" if max_completion_tokens reached
+                        delta += MAX_LENGTH_NOTICE
+
+                    if delta.strip():
+                        is_empty = False
+                    if delta:
+                        yield delta
+                elif chunk.usage is not None:
+                    # usage available in the final chunk
+                    yield chunk.usage
 
         except openai.APIError as e:
             user_msg, log_msg = self._translate_openai_error(e)
             current_app.logger.error(log_msg)
-            raise RuntimeError(user_msg) from e
+            raise LLMResponseError(user_msg) from e
 
-        return stream
+        if is_empty:
+            current_app.logger.error(f"Empty response from LLM (model {self._model})")
+            msg = "The LLM returned an empty response.  Please try again."
+            raise LLMResponseError(msg)

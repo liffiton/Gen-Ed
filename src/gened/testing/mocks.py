@@ -11,8 +11,10 @@ from typing import Any
 from openai.types.chat import ChatCompletionMessage
 from openai.types.chat.chat_completion import ChatCompletion, Choice
 
+DUMMY_CONTENT = "x " * 500
 
-def _create_dummy_completion() -> ChatCompletion:
+
+def _create_dummy_completion(content: str = DUMMY_CONTENT) -> ChatCompletion:
     return ChatCompletion(
         id="fakeid",
         model="gpt-3.5-turbo",
@@ -22,7 +24,7 @@ def _create_dummy_completion() -> ChatCompletion:
                 finish_reason="stop",
                 index=0,
                 message=ChatCompletionMessage(
-                    content="x " * 500,
+                    content=content,
                     role="assistant",
                 ),
             )
@@ -38,8 +40,8 @@ def mock_completion(delay: float = 0.0) -> Callable[..., ChatCompletion]:
     return mock
 
 
-def mock_async_completion(delay: float = 0.0) -> Callable[..., Awaitable[ChatCompletion]]:
+def mock_async_completion(delay: float = 0.0, content: str = DUMMY_CONTENT) -> Callable[..., Awaitable[ChatCompletion]]:
     async def mock(*_args: Any, **_kwargs: Any) -> ChatCompletion:
         await asyncio.sleep(delay)
-        return _create_dummy_completion()
+        return _create_dummy_completion(content)
     return mock

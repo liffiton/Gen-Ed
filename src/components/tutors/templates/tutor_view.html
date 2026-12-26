@@ -96,13 +96,53 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
 </script>
 <script defer type="text/javascript">
   document.addEventListener('alpine:init', () => {
+    // An error reported by the server, with a message meant for the user.  Nothing was saved.
+    class UserError extends Error {}
+
+    // Parse a stream of server-sent events, each one "data: {JSON}" and a blank line.
+    // Yields an array of events per read, so events that arrive together can be rendered together.
+    async function* readEvents(body) {
+      const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buffer += value;
+        const events = buffer.split('\n\n');
+        buffer = events.pop();  // may be incomplete
+        yield events.map((event) => JSON.parse(event.slice('data: '.length)));
+      }
+    }
+
     Alpine.data('chat_input', () => ({
       msgs: [],
       // keep any unsent draft in this browser tab, in case the user navigates away
       currentMessage: Alpine.$persist('').using(sessionStorage).as('tutor_draft_{{ chat.id }}'),
+      // a sent message, until we know whether it was saved; also kept in case the user navigates away
+      pending: Alpine.$persist(null).using(sessionStorage).as('tutor_pending_{{ chat.id }}'),
       errorMessage: '',
+      errorLink: '',  // text for a link back to this chat, if the error calls for one
+      reloadNeeded: false,  // true if we can't tell whether the last message was saved
       progress: '',
       loading: false,
+
+      init() {
+        // This is a deliberately simple best guess.  In rare cases (e.g., the server is still
+        // generating a response, or this page is a stale cached copy), it will offer a message
+        // that was or will be saved, or drop an unsaved one that repeats the previous message.
+        const lastSavedMessage = {{ chat.messages | selectattr('role', 'equalto', 'user') | map(attribute='content') | list | last | default('') | tojson }};  // the user's
+        if (this.pending?.trim() === lastSavedMessage.trim()) {
+          this.pending = null;
+        }
+        this.restorePending();
+      },
+      restorePending() {
+        // put a message that was not saved back in the input element
+        if (this.pending) {
+          this.currentMessage = this.pending;
+          this.pending = null;
+        }
+      },
 
       renderMessage(msg) {
         if (msg.role === 'user') {
@@ -149,13 +189,14 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
         }
       },
       async sendMessage(formElement) {
-        if (!this.currentMessage.trim() || this.loading) return;
+        if (!this.currentMessage.trim() || this.loading || this.reloadNeeded) return;
 
         const newMessage = this.currentMessage.trim();
 
         // reset UI
-        const savedMessage = this.currentMessage;  // in case of error
         this.errorMessage = '';
+        this.errorLink = '';
+        this.pending = this.currentMessage;
         this.currentMessage = '';
         this.loading = true;
 
@@ -173,6 +214,7 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
         });
         this.msgs.push(newResponse);
 
+        let done = false;  // true once the response is complete and saved
         try {
           // build formdata to send via fetch
           const formData = new URLSearchParams(new FormData(formElement));
@@ -181,39 +223,54 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
           const response = await fetch('{{ url_for('tutors.new_message') }}', {
             method: 'POST',
             body: formData,
+            redirect: 'manual',
           });
 
+          if (response.type === 'opaqueredirect') {
+            // the only redirect is to the login page
+            this.errorLink = 'Log in to continue this chat.';
+            throw new UserError('You are no longer logged in.');
+          }
           if (!response.ok) {
-            // erase the previously entered message, which failed, and put it
-            // back in the input element
-            this.errorMessage = "⚠️ " + await response.text();
-            this.msgs.splice(-2, 2);
-            this.currentMessage = savedMessage;
-            return;
+            const { error } = await response.json().catch(() => ({}));  // may not be JSON, e.g. if from a proxy
+            throw error ? new UserError(error) : new Error(`Unexpected response (status ${response.status})`);
           }
 
           // stream the response
-          const reader = response.body.getReader();
-          const decoder = new TextDecoder();
-
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-
-            const chunk = decoder.decode(value, { stream: true });
-            // Append to assistant message
-            newResponse.content += chunk;
+          for await (const events of readEvents(response.body)) {
+            for (const event of events) {
+              if (event.type === 'delta') {
+                newResponse.content += event.text;
+              } else if (event.type === 'error') {
+                throw new UserError(event.message);
+              } else if (event.type === 'done') {
+                done = true;
+                newResponse.loading = false;
+                this.pending = null;
+              }
+            }
           }
-          this.reloadProgress();
-          // refocus the message input textarea when done
-          this.$nextTick(() => { this.$refs.msgInput.focus(); });
+          if (!done) throw new Error('Stream ended early');
         } catch (error) {
-          newResponse.content += '\n\n[An error occurred]';
-          console.error('Streaming error:', error);
-        } finally {
-          this.loading = false;
+          console.error('Chat error:', error);
           newResponse.loading = false;
+          if (error instanceof UserError) {
+            // nothing was saved, so remove the failed message and response and let the user try again
+            this.msgs.splice(-2, 2);
+            this.restorePending();
+            this.errorMessage = '⚠️ ' + error.message;
+          } else if (!done) {
+            // the message and response may or may not have been saved; init() will find out on reload
+            this.reloadNeeded = true;
+            this.errorMessage = '⚠️ The connection was lost before the response was complete.';
+            this.errorLink = 'Reload this chat to continue.';
+          }
         }
+
+        this.loading = false;
+        if (done) this.reloadProgress();
+        // refocus the message input textarea when done
+        this.$nextTick(() => { this.$refs.msgInput.focus(); });
       },
     })
   )
@@ -404,7 +461,10 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
               <template x-if="errorMessage !== ''">
                 <div style="display: contents;">{# for 'passthrough' element #}
                   <div class="chat_role chat_role_system">System</div>
-                  <div class="chat_message chat_message_system" x-text="errorMessage"></div>
+                  <div class="chat_message chat_message_system">
+                    <span x-text="errorMessage"></span>
+                    <a x-show="errorLink" href="{{ url_for('tutors.chat_interface', chat_id=chat.id) }}" x-text="errorLink"></a>
+                  </div>
                 </div>
               </template>
 
@@ -414,13 +474,14 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
               <div class="chat_message chat_message_user" style="padding-right: 0.5em">
                 <div class="field has-addons">
                   <div class="control is-expanded chat_input_grow" x-bind:data-value="currentMessage">
-                    <textarea class="textarea is-link" rows=2 name="message" aria-label="Your message" aria-describedby="chat_input_hint" autofocus x-model="currentMessage" x-ref="msgInput" x-bind:disabled="loading" @keydown.tab="handleTab" @keydown.enter="if ($event.ctrlKey || $event.metaKey) {sendMessage($event.target.form); $event.preventDefault();}"></textarea>
+                    <textarea class="textarea is-link" rows=2 name="message" aria-label="Your message" aria-describedby="chat_input_hint" autofocus x-model="currentMessage" x-ref="msgInput" x-bind:disabled="loading || reloadNeeded" @keydown.tab="handleTab" @keydown.enter="if ($event.ctrlKey || $event.metaKey) {sendMessage($event.target.form); $event.preventDefault();}"></textarea>
                   </div>
                   <div class="control">
                     <button
                         class="button is-link"
                         style="height: 100%;"
                         x-bind:class="loading ? 'is-loading' : ''"
+                        x-bind:disabled="reloadNeeded"
                         type="submit" >
                         Send
                     </button>

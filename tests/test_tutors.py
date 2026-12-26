@@ -4,14 +4,20 @@
 
 """Tests for tutors component serialization and data models."""
 
+import json
 import re
 from collections.abc import AsyncGenerator
 from typing import Any
+from unittest.mock import MagicMock
 
 import msgspec
+import openai
 import pytest
 from flask import Flask
+from openai.types import CompletionUsage
+from openai.types.chat import ChatCompletionChunk
 from werkzeug.datastructures import ImmutableMultiDict
+from werkzeug.test import TestResponse
 
 from components.tutors.data import fmt_analysis
 from components.tutors.data_types import (
@@ -23,6 +29,7 @@ from components.tutors.data_types import (
     TutorConfig,
 )
 from gened.db import get_db
+from gened.testing.mocks import mock_async_completion
 from tests.conftest import AppClient
 
 
@@ -261,29 +268,186 @@ def test_post_message_rejected(
         client.get(f'/classes/switch/{class_id}')
     assert client.get(f'/tutor/{chat_id}').status_code == 200  # viewing is allowed
 
-    # Any LLM call here would raise an exception (the OpenAI mock doesn't support streaming).
     response = client.post('/tutor/post_message.sse', data={'id': chat_id, 'message': 'new_user_msg'})
     assert response.status_code == 403
 
+    assert 'new_user_msg' not in _get_chat_json(app, chat_id)
+
+
+def _chunk(text: str, finish_reason: str | None = None) -> ChatCompletionChunk:
+    return ChatCompletionChunk.model_validate({
+        'id': 'fakeid', 'created': 0, 'model': 'fake', 'object': 'chat.completion.chunk',
+        'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': finish_reason}],
+    })
+
+
+def _mock_llm(
+    monkeypatch: pytest.MonkeyPatch, *items: ChatCompletionChunk | Exception, analysis: str | Exception = '',
+) -> None:
+    """ Mock the OpenAI API to stream the given chunks, and to return the given
+    analysis for non-streaming requests.
+
+    Exceptions are raised where they occur: by the request itself if first, or
+    else partway through the stream.
+    """
+    async def stream() -> AsyncGenerator[ChatCompletionChunk, None]:
+        for item in items:
+            if isinstance(item, Exception):
+                raise item
+            yield item
+
+    async def create(*_args: Any, **kwargs: Any) -> Any:
+        if kwargs.get('stream'):
+            if isinstance(items[0], Exception):
+                raise items[0]
+            return stream()
+        if isinstance(analysis, Exception):
+            raise analysis
+        return await mock_async_completion(content=analysis)()
+
+    monkeypatch.setattr(openai.resources.chat.AsyncCompletions, "create", create)
+
+
+def _api_error() -> openai.APIError:
+    return openai.APIError("api_error_details", request=MagicMock(), body=None)
+
+
+def _get_events(response: TestResponse) -> list[dict[str, str]]:
+    assert response.status_code == 200
+    assert response.mimetype == 'text/event-stream'
+    *events, end = response.text.split('\n\n')
+    assert end == ''
+    return [json.loads(event.removeprefix('data: ')) for event in events]
+
+
+def _get_chat_json(app: Flask, chat_id: int) -> str:
     with app.app_context():
         row = get_db().execute("SELECT chat_json FROM chats WHERE id=?", [chat_id]).fetchone()
-    assert 'new_user_msg' not in row['chat_json']
+    assert isinstance(row['chat_json'], str)
+    return row['chat_json']
 
 
 def test_post_message_by_owner(app: Flask, instructor: AppClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A chat's owner can post to it from its class."""
-    async def mock_chat_round(*_args: Any) -> AsyncGenerator[str, None]:
-        yield 'mock response'
-
-    monkeypatch.setattr("components.tutors.chat.stream_chat_round", mock_chat_round)
+    """A chat's owner can post to it from its class; the message, response, and token usage are saved."""
+    usage = {'prompt_tokens': 10, 'completion_tokens': 20, 'total_tokens': 30}
+    usage_chunk = _chunk('').model_copy(update={'choices': [], 'usage': CompletionUsage.model_validate(usage)})
+    _mock_llm(monkeypatch, _chunk(''), _chunk('mock\n\n'), _chunk('response'), _chunk('', 'stop'), usage_chunk)
 
     response = instructor.post('/tutor/post_message.sse', data={'id': 1, 'message': 'new_user_msg'})
-    assert response.status_code == 200
-    assert response.text == 'mock response'
+    assert _get_events(response) == [
+        {'type': 'delta', 'text': 'mock\n\n'},
+        {'type': 'delta', 'text': 'response'},
+        {'type': 'done'},
+    ]
+    chat = json.loads(_get_chat_json(app, 1))
+    assert chat['messages'][-2:] == [
+        {'role': 'user', 'content': 'new_user_msg'},
+        {'role': 'assistant', 'content': 'mock\n\nresponse'},
+    ]
+    assert len(chat['usages']) == 1
+    assert chat['usages'][0].items() >= usage.items()
+
+
+@pytest.mark.parametrize(("items", "message"), [
+    ([openai.AuthenticationError("api_error_details", response=MagicMock(), body=None)], 'API key set by the instructor for this class is invalid'),
+    ([_chunk('partial'), _api_error()], 'Something went wrong'),
+    ([_chunk(''), _chunk(' ', 'stop')], 'empty response'),
+    ([_chunk('partial'), _chunk('', 'content_filter')], 'content filter'),
+])
+def test_post_message_llm_failure(
+    app: Flask, instructor: AppClient, monkeypatch: pytest.MonkeyPatch,
+    items: list[ChatCompletionChunk | Exception], message: str,
+) -> None:
+    """Any failure while getting a response is reported to the user and leaves the chat unchanged."""
+    _mock_llm(monkeypatch, *items)
+    before = _get_chat_json(app, 1)
+
+    response = instructor.post('/tutor/post_message.sse', data={'id': 1, 'message': 'new_user_msg'})
+    events = _get_events(response)
+    assert events[-1]['type'] == 'error'
+    assert message in events[-1]['message']
+    assert 'api_error_details' not in response.text
+    assert not any(event['type'] == 'done' for event in events)
+    assert _get_chat_json(app, 1) == before
+
+
+@pytest.fixture
+def guided_chat_id(app: Flask) -> int:
+    """ A guided chat, with an existing analysis, that the `instructor` client can post to. """
+    chat = {'topic': 'guided_topic', 'mode': 'guided', 'messages': [], 'analysis': {'summary': 'old_summary', 'progress': []}}
+    with app.app_context():
+        db = get_db()
+        cur = db.execute("INSERT INTO chats (chat_json, user_id, role_id) VALUES (?, 11, 4)", [json.dumps(chat)])
+        db.commit()
+        assert cur.lastrowid is not None
+        return cur.lastrowid
+
+
+@pytest.mark.parametrize(("analysis", "summary"), [
+    ('{"summary": "new_summary", "progress": []}', 'new_summary'),
+    (_api_error(), 'old_summary'),
+])
+def test_post_message_guided_analysis(
+    app: Flask, instructor: AppClient, monkeypatch: pytest.MonkeyPatch, guided_chat_id: int,
+    analysis: str | Exception, summary: str,
+) -> None:
+    """A guided chat's analysis is updated after a response; if that fails, the response is unaffected."""
+    _mock_llm(monkeypatch, _chunk('response', 'stop'), analysis=analysis)
+
+    response = instructor.post('/tutor/post_message.sse', data={'id': guided_chat_id, 'message': 'new_user_msg'})
+    assert _get_events(response) == [{'type': 'delta', 'text': 'response'}, {'type': 'done'}]
+    chat = json.loads(_get_chat_json(app, guided_chat_id))
+    assert chat['messages'][-1]['content'] == 'response'
+    assert chat['analysis']['summary'] == summary
+
+
+def test_post_message_disconnect_before_analysis(
+    app: Flask, instructor: AppClient, monkeypatch: pytest.MonkeyPatch, guided_chat_id: int,
+) -> None:
+    """The user is told the response is done before the analysis runs, and it still runs if they then disconnect."""
+    _mock_llm(monkeypatch, _chunk('response', 'stop'), analysis='{"summary": "new_summary", "progress": []}')
+
+    response = instructor.post(
+        '/tutor/post_message.sse', data={'id': guided_chat_id, 'message': 'new_user_msg'}, buffered=False,
+    )
+    events = iter(response.response)
+    assert b'delta' in next(events)
+    assert b'done' in next(events)
+    chat = json.loads(_get_chat_json(app, guided_chat_id))
+    assert chat['messages'][-1]['content'] == 'response'
+    assert chat['analysis']['summary'] == 'old_summary'
+
+    response.close()
+    chat = json.loads(_get_chat_json(app, guided_chat_id))
+    assert chat['analysis']['summary'] == 'new_summary'
+
+
+def test_post_message_class_disabled(app: Flask, client: AppClient) -> None:
+    """A student can't post in an archived class, and the error is returned as JSON, not as an HTML page."""
+    with app.app_context():
+        db = get_db()
+        db.execute("UPDATE chats SET user_id=13, role_id=6 WHERE id=1")
+        db.execute("UPDATE classes SET enabled=0 WHERE id=2")
+        db.commit()
+    client.login('testinstructor', 'testinstructorpassword')  # a student in class 2
+    client.get('/classes/switch/2')
+
+    response = client.post('/tutor/post_message.sse', data={'id': 1, 'message': 'new_user_msg'})
+    assert response.status_code == 400
+    assert response.json is not None
+    assert 'archived or disabled' in response.json['error']
+
+
+def test_new_chat_llm_failure(app: Flask, instructor: AppClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new chat is not kept if generating its first message fails, even partway through."""
+    _mock_llm(monkeypatch, _chunk('partial'), _api_error())
+
+    response = instructor.post('/tutor/new/inquiry', data={'topic': 'new_topic'})
+    assert response.status_code == 502
+    assert 'Something went wrong' in response.text
 
     with app.app_context():
-        row = get_db().execute("SELECT chat_json FROM chats WHERE id=1").fetchone()
-    assert 'new_user_msg' in row['chat_json']
+        assert get_db().execute("SELECT COUNT(*) FROM chats").fetchone()[0] == 3  # only the test data
 
 
 def test_read_chat_with_analysis_from_database(app: Flask, client: AppClient) -> None:

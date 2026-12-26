@@ -4,6 +4,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, Iterator
+from typing import TypeAlias
 
 import msgspec
 from flask import (
@@ -28,7 +29,6 @@ from gened.access import (
     Access,
     RequireComponent,
     check_access,
-    class_enabled_required,
     route_requires,
 )
 from gened.app_data import DataAccessError
@@ -36,6 +36,7 @@ from gened.auth import get_auth
 from gened.classes import switch_class
 from gened.db import get_db
 from gened.llm import LLM, ChatMessage, with_llm
+from gened.openai_client import LLMResponseError
 
 from . import prompts
 from .chat_helpers import create_guided_chat, create_inquiry_chat
@@ -124,8 +125,7 @@ def new_inquiry_chat(llm: LLM) -> Response:
 
     try:
         run_chat_round(llm, chat)
-    except RuntimeError as e:
-        current_app.logger.error(f"Error running inquiry chat round: {e}")
+    except LLMResponseError as e:
         # On error, erase the nascent chat and tell the user what happened.
         erase_chat(chat)
         flash(str(e), 'danger')
@@ -161,8 +161,7 @@ def new_guided_chat(llm: LLM) -> Response:
         # Fallback: no saved opening message, generate one live.
         try:
             run_chat_round(llm, chat)
-        except RuntimeError as e:
-            current_app.logger.error(f"Error running guided chat round: {e}")
+        except LLMResponseError as e:
             # On error, erase the nascent chat and tell the user what happened.
             erase_chat(chat)
             flash(str(e), 'danger')
@@ -269,20 +268,23 @@ def erase_chat(chat_data: ChatData) -> None:
 
 
 def run_chat_round(llm: LLM, chat: ChatData) -> None:
-    """ Run a single round of the given chat with the given LLM.
+    """ Run a single round of the given chat with the given LLM, without streaming.
 
-    Uses stream_chat_round and simply consumes all of its yielded outputs,
-    relying on its side-effects (updating the chat in the database).
+    Updates the chat in the database.  Raises LLMResponseError on failure.
     """
-    async def consume_stream_chat() -> None:
+    async def run() -> None:
         async for _ in stream_chat_round(llm, chat):
             pass
-    asyncio.run(consume_stream_chat())
+        await analyze_chat(llm, chat)
+    asyncio.run(run())
 
 
 async def stream_chat_round(llm: LLM, chat: ChatData) -> AsyncGenerator[str, None]:
-    """ Run a single round of the given chat with the given LLM, streaming
-    response chunks and potentially conversation analysis via yield.
+    """ Run a single round of the given chat with the given LLM, yielding
+    pieces of the response text.
+
+    The chat is only updated and saved once the full response has been received.
+    Raises LLMResponseError if there is no usable response.
     """
     msgs = chat.openai_messages[:]
 
@@ -295,23 +297,13 @@ async def stream_chat_round(llm: LLM, chat: ChatData) -> AsyncGenerator[str, Non
             'content': 'Please generate an initial message for the user.',
         })
 
-    # Generate a completion and stream the response
-    stream = await llm.stream_completion(messages=msgs)
-
     response_txt = ""
-    async for chunk in stream:
-        if chunk.choices:
-            choice = chunk.choices[0]
-            delta = choice.delta.content or ""
-
-            if choice.finish_reason == "length":  # "length" if max_completion_tokens reached
-                delta += "\n\n[error: maximum length exceeded]"
-
-            yield delta
-            response_txt += delta
-        elif chunk.usage is not None:
-            # usage available in the final chunk
-            chat.usages.append(msgspec.convert(chunk.usage.model_dump(), Usage))
+    async for item in llm.stream_completion(messages=msgs):
+        if isinstance(item, str):
+            yield item
+            response_txt += item
+        else:
+            chat.usages.append(msgspec.convert(item.model_dump(), Usage))
 
     # Update the chat w/ the response (and persist to the DB)
     chat.messages.append({
@@ -320,31 +312,32 @@ async def stream_chat_round(llm: LLM, chat: ChatData) -> AsyncGenerator[str, Non
     })
     save_chat(chat)
 
-    if chat.mode == "guided":
-        # Summarize/analyze the chat so far
-        await _analyze_guided_chat(chat, llm)
 
+async def analyze_chat(llm: LLM, chat: ChatData) -> None:
+    """ Summarize/analyze the chat so far, if it is a guided chat, and save the results. """
+    if chat.mode != "guided":
+        return
 
-async def _analyze_guided_chat(chat_data: ChatData, llm: LLM) -> ChatData:
     analyze_messages: list[ChatMessage] = [
-        *chat_data.openai_messages,
-        {'role': 'user', 'content': prompts.guided_analyze_tpl.render(chat=chat_data)},
+        *chat.openai_messages,
+        {'role': 'user', 'content': prompts.guided_analyze_tpl.render(chat=chat)},
     ]
-    _analyze_response, analyze_response_txt = await llm.get_completion(
+    analyze_response, analyze_response_txt = await llm.get_completion(
         messages=analyze_messages,
         extra_args={
             'response_format': {'type': 'json_object'},
         },
     )
+    if 'error' in analyze_response:
+        return  # already logged; keep the previous analysis
+
     try:
         analysis = msgspec.json.decode(analyze_response_txt, type=GuidedAnalysis)
     except msgspec.DecodeError:
-        current_app.logger.warning(f"Invalid JSON response in _analyze_guided_chat: {analyze_response_txt}")
+        current_app.logger.warning(f"Invalid JSON response in analyze_chat: {analyze_response_txt}")
     else:
-        chat_data.analysis = analysis
-        save_chat(chat_data)
-
-    return chat_data
+        chat.analysis = analysis
+        save_chat(chat)
 
 
 @bp.route("/progress/<int:chat_id>")
@@ -357,10 +350,59 @@ def get_progress(chat_id: int) -> str:
     return render_template("progress_widget.html", chat=chat_data)
 
 
+class DeltaEvent(msgspec.Struct, tag="delta"):
+    """ A piece of the response text. """
+    text: str
+
+class DoneEvent(msgspec.Struct, tag="done"):
+    """ The response is complete, and the chat has been saved. """
+
+class ErrorEvent(msgspec.Struct, tag="error"):
+    """ The response failed, and nothing has been saved. """
+    message: str
+
+ChatEvent: TypeAlias = DeltaEvent | DoneEvent | ErrorEvent
+
+
+async def _stream_chat_events(llm: LLM, chat: ChatData) -> AsyncGenerator[ChatEvent, None]:
+    """ Run a chat round as a stream of events for the front-end.
+
+    If the front-end receives neither a DoneEvent nor an ErrorEvent (e.g., the
+    connection is lost), it can't know whether the chat was saved, because saving
+    happens before the DoneEvent is sent.  It must check the chat's saved messages
+    before letting the user re-submit.
+    """
+    try:
+        async for text in stream_chat_round(llm, chat):
+            yield DeltaEvent(text)
+    except LLMResponseError as e:
+        yield ErrorEvent(str(e))
+        return
+
+    try:
+        yield DoneEvent()
+    finally:
+        # The chat has been saved, so analyze it even if the client has disconnected.
+        # The stream stays open during the analysis; its end tells the front-end that the progress is up to date.
+        await analyze_chat(llm, chat)
+
+
+def _encode_sse(events: AsyncGenerator[ChatEvent, None]) -> Iterator[bytes]:
+    """ Encode events as server-sent events, "translating" the async generator into a sync generator. """
+    with asyncio.Runner() as runner:
+        try:
+            while (event := runner.run(anext(events, None))) is not None:
+                yield b"data: " + msgspec.json.encode(event) + b"\n\n"
+        finally:
+            # If stopped early (the client disconnected), let the generator clean up while the event loop is available.
+            runner.run(events.aclose())
+
+
+# Errors detected before streaming starts are returned as JSON.
+# (with_llm() also rejects users in a disabled class.)
 @bp.route("/post_message.sse", methods=["POST"])  # '.sse' extension needed for reverse proxy config to disable buffering / allow streaming
-@class_enabled_required
-@with_llm(spend_token=True)
-def new_message(llm: LLM) -> Response:
+@with_llm(spend_token=True, is_api=True)
+def new_message(llm: LLM) -> Response | tuple[dict[str, str], int]:
     chat_id = int(request.form["id"])
     new_msg = request.form["message"]
 
@@ -369,53 +411,27 @@ def new_message(llm: LLM) -> Response:
             "Rejecting chat message by user %d: %d chars (max %d)",
             get_auth().user_id, len(new_msg), MAX_MESSAGE_LEN
         )
-        return Response(f"Message is too long (max {MAX_MESSAGE_LEN:,} characters).", 400, mimetype='text/plain')
+        return {"error": f"Message is too long (max {MAX_MESSAGE_LEN:,} characters)."}, 400
 
     # Get the specified chat
     try:
         chat = get_chat(chat_id)
     except DataAccessError:
-        return Response("Invalid id.", 400, mimetype='text/plain')
+        return {"error": "Invalid id."}, 400
 
     if not can_post_to_chat(chat):
         current_app.logger.warning("Rejecting chat message by user %d: not permitted to post to chat %d", get_auth().user_id, chat_id)
-        return Response("You can only post to your own chats, from the class they were created in.", 403, mimetype='text/plain')
+        return {"error": "You can only post to your own chats, from the class they were created in."}, 403
 
-    messages = chat.messages
-
-    # Add the new message to the chat (persisting to the DB)
-    messages.append({
+    # Add the new message to the chat, but don't save it: it will be saved along
+    # with the response, if that succeeds.  (If it was not saved, the front-end
+    # lets the user re-submit it.)
+    chat.messages.append({
         'role': 'user',
         'content': new_msg,
     })
 
-    # Stream back a response (while "translating" the async generator into a sync generator)
-    async_stream = stream_chat_round(llm, chat)
-
-    runner = asyncio.Runner()
-    try:
-        # Get first chunk before we send a Response so we can catch errors
-        # and abort first if needed.
-        first_chunk = runner.run(anext(async_stream))
-    except RuntimeError as e:
-        current_app.logger.error(f"Error getting chat response: {e}")
-        return Response(str(e), 502, mimetype='text/plain')
-
-    # only save the user's new message if the response succeeds
-    # (front-end can let the user re-submit it if they want)
-    save_chat(chat)
-
-    def stream_response() -> Iterator[str]:
-        yield first_chunk
-        while True:
-            try:
-                chunk: str = runner.run(anext(async_stream))
-                yield chunk
-            except StopAsyncIteration:
-                break
-        runner.close()
-
     return Response(
-        stream_with_context(stream_response()),
+        stream_with_context(_encode_sse(_stream_chat_events(llm, chat))),
         mimetype="text/event-stream",
     )

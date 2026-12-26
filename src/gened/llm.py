@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import json
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
 from functools import wraps
 from sqlite3 import Row
@@ -14,7 +14,7 @@ from flask import current_app, flash, render_template
 from .auth import get_auth
 from .db import get_db
 from .openai_client import (
-    ChatStream,
+    CompletionUsage,
     OpenAIChatMessage,
     OpenAIClient,
 )
@@ -69,7 +69,7 @@ class LLM:
         completion_args = self.make_args(extra_args)
         return await self._client.get_completion(messages, completion_args)
 
-    async def stream_completion(self, *, messages: list[OpenAIChatMessage], extra_args: dict[str, Any] | None = None) -> ChatStream:
+    def stream_completion(self, *, messages: list[OpenAIChatMessage], extra_args: dict[str, Any] | None = None) -> AsyncGenerator[str | CompletionUsage, None]:
         """Stream a completion from the language model.
 
         Args:
@@ -85,7 +85,7 @@ class LLM:
             self._client = OpenAIClient(self.model, self.api_key, base_url=self.endpoint)
 
         completion_args = self.make_args(extra_args)
-        return await self._client.stream_completion(messages, completion_args)
+        return self._client.stream_completion(messages, completion_args)
 
     async def get_multi_completion(self, sys_prompt: str, user_prompts: list[str], extra_args: dict[str, Any] | None = None) -> tuple[dict[str, str], str]:
         """Get a completion from the language model
