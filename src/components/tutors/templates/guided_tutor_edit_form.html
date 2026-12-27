@@ -32,6 +32,10 @@ SPDX-License-Identifier: AGPL-3.0-only
         reset_form() {
           this.tutor = structuredClone(orig_tutor);
         },
+        startOver() {
+          if (this.isDirty() && !confirm('Are you sure you want to start over? All unsaved changes to this tutor will be lost.')) return;
+          this.reset_form();
+        },
         isDirty() {
           return JSON.stringify(this.tutor) !== JSON.stringify(orig_tutor);
         },
@@ -53,11 +57,16 @@ SPDX-License-Identifier: AGPL-3.0-only
           return !!this.tutor.opening_message;
         },
 
-        async _fetchGenerated(url, loadingKey, parseAs = 'json') {
+        async _fetchGenerated(url, loadingKey, overwriteWarning, parseAs = 'json') {
           const form = this.$refs.tutor_form;
 
           // validate and report issues in form (if any) before proceeding
           if (!form.reportValidity()) {
+            return;
+          }
+
+          // confirm before overwriting anything
+          if (overwriteWarning && !confirm(overwriteWarning)) {
             return;
           }
 
@@ -84,17 +93,20 @@ SPDX-License-Identifier: AGPL-3.0-only
         },
 
         async generateObjectives() {
-          const newObjectives = await this._fetchGenerated('{{ url_for('class_config.table.guided.generate_objectives') }}', 'objectives');
+          const warning = this.hasObjectives && 'Are you sure you want to regenerate the learning objectives? This will overwrite all existing objectives and questions.';
+          const newObjectives = await this._fetchGenerated('{{ url_for('class_config.table.guided.generate_objectives') }}', 'objectives', warning);
           if (!newObjectives) return;
           this.tutor.objectives = newObjectives;
         },
         async generateQuestions() {
-          const newObjectives = await this._fetchGenerated('{{ url_for('class_config.table.guided.generate_questions') }}', 'questions');
+          const warning = this.hasQuestions && 'Are you sure you want to regenerate the questions? This will overwrite all existing questions.';
+          const newObjectives = await this._fetchGenerated('{{ url_for('class_config.table.guided.generate_questions') }}', 'questions', warning);
           if (!newObjectives) return;
           this.tutor.objectives = newObjectives;
         },
         async generateOpening() {
-          const newOpening = await this._fetchGenerated('{{ url_for('class_config.table.guided.generate_opening') }}', 'opening', 'text');
+          const warning = this.hasOpening && 'Are you sure you want to regenerate the opening message? This will overwrite the existing message.';
+          const newOpening = await this._fetchGenerated('{{ url_for('class_config.table.guided.generate_opening') }}', 'opening', warning, 'text');
           if (!newOpening) return;
           this.tutor.opening_message = newOpening;
         },
@@ -367,7 +379,7 @@ SPDX-License-Identifier: AGPL-3.0-only
               The tutor plan must have at least one objective and one question for every objective.
             </div>
             <div class="control">
-              <button class="button is-light" type="button" @click="reset_form">
+              <button class="button is-light" type="button" @click="startOver">
                 Start Over
               </button>
             </div>
