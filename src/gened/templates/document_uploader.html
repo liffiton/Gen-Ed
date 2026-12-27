@@ -10,23 +10,22 @@ SPDX-License-Identifier: AGPL-3.0-only
     return text.split(/\s+/).filter(word => word.length > 0).length;
   }
 
+  // Stable x-for keys, stored outside the document objects because callers may compare or serialize them.
+  const rowKeys = new WeakMap();
+  let nextRowKey = 0;
+
   document.addEventListener('alpine:init', () => {
     Alpine.data('docUploader', () => ({
       documents: [],
-      nextRowKey: 0,
 
-      setDocuments(documents) {
-        // Keep row keys stable while editing the same array.
-        if (documents === this.documents) return;
-
-        for (const doc of documents) {
-          doc.rowKey = this.nextRowKey++;
-        }
-        this.documents = documents;
+      rowKey(doc) {
+        const rawDoc = Alpine.raw(doc);  // the same document may be seen both raw and proxied
+        if (!rowKeys.has(rawDoc)) rowKeys.set(rawDoc, nextRowKey++);
+        return rowKeys.get(rawDoc);
       },
 
       addDocument() {
-        this.documents.push({rowKey: this.nextRowKey++, filename: '', text: '', use_in: ['setup']});
+        this.documents.push({filename: '', text: '', use_in: ['setup']});
       },
       removeDocument(index) {
         this.documents.splice(index, 1);
@@ -228,11 +227,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 </script>
 
 {# x-effect shares the parent's array (if specified) and rebinds if the caller replaces it, e.g. on form reset.
-   setDocuments assigns fresh keys from the same counter as addDocument, so reset also clears row-local upload state. #}
+   New document objects get new row keys, so reset also clears row-local upload state. #}
 <div class="{{ div_class_string }}"
      x-data="docUploader()"
      {% if documents_var -%}
-      x-effect="setDocuments({{ documents_var }})"
+      x-effect="documents = {{ documents_var }}"
      {%- endif -%}
      >
   <div class="{{ div_label_class_string }}">
@@ -248,7 +247,7 @@ SPDX-License-Identifier: AGPL-3.0-only
   </div>
 
   <div class="field-body is-flex-direction-column">
-    <template x-for="(doc, index) in documents" :key="doc.rowKey">
+    <template x-for="(doc, index) in documents" :key="rowKey(doc)">
       <div x-data="docWidget(doc)" class="box p-3 is-flex is-align-items-center mb-4" style="gap: 0.8em; max-width: 50em;" x-cloak>
         <input type="hidden" name="document_filename[]" x-model="document.filename">
         <input type="hidden" name="document_text[]" x-model="document.text">
