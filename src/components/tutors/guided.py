@@ -15,7 +15,7 @@ from gened.access import Access, RequireComponent, control_blueprint_access
 from gened.llm import LLM, ChatMessage, with_llm
 
 from . import prompts
-from .chat_helpers import create_guided_chat
+from .chat_helpers import build_guided_chat
 from .data_types import (
     LearningObjective,
     ObjectivesResponse,
@@ -145,7 +145,7 @@ def generate_questions(llm: LLM) -> bytes | tuple[dict[str, str], int]:
 def generate_opening(llm: LLM) -> str | tuple[dict[str, str], int]:
     """ Generate an opening message for the given tutor plan. """
     tutor_config = TutorConfig.from_request_form(request.form)
-    chat = create_guided_chat(tutor_config, skip_db=True)
+    chat = build_guided_chat(tutor_config)
 
     msgs = chat.openai_messages[:]
     msgs.append({

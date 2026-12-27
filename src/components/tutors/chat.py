@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import asyncio
+import contextlib
 from collections.abc import AsyncGenerator, Iterator
 from typing import TypeAlias
 
@@ -34,17 +35,19 @@ from gened.access import (
 from gened.app_data import DataAccessError
 from gened.auth import get_auth
 from gened.classes import switch_class
-from gened.db import get_db
 from gened.llm import LLM, ChatMessage, with_llm
 from gened.openai_client import LLMResponseError
 
 from . import prompts
-from .chat_helpers import create_guided_chat, create_inquiry_chat
-from .data import (
-    chats_data_source,
-    get_recent_chats,
-    guided_tutor_config_table,
+from .chat_helpers import build_guided_chat, build_inquiry_chat
+from .chat_storage import (
+    ChatChangedError,
+    get_chat,
+    insert_chat,
+    save_analysis,
+    save_new_messages,
 )
+from .data import get_recent_chats, guided_tutor_config_table
 from .data_types import ChatData, GuidedAnalysis, Usage
 
 MAX_MESSAGE_LEN = 10_000
@@ -108,6 +111,27 @@ def new_chat_form(class_id: int | None = None) -> Response | str:
     return render_template("tutor_new_form.html", contexts=contexts, tutors=tutors, recent_chats=recent_chats)
 
 
+def _start_chat(llm: LLM, chat: ChatData, opening_message: str | None = None) -> Response:
+    """ Save a new chat and redirect to it, starting it with the given opening message or else generating one.
+
+    The chat is only saved once it has an opening message, so there is nothing to undo on an error.
+    """
+    if opening_message:
+        chat.messages.append({
+            'role': 'assistant',
+            'content': opening_message,
+        })
+    else:
+        try:
+            run_chat_round(llm, chat)
+        except LLMResponseError as e:
+            flash(str(e), 'danger')
+            return make_response(render_template("error.html"), 502)
+
+    chat_id = insert_chat(chat)
+    return redirect(url_for("tutors.chat_interface", chat_id=chat_id))
+
+
 @bp.route("/new/inquiry", methods=["POST"])
 @route_requires(Access.CLASS_ENABLED, RequireComponent("tutors", feature="inquiry"))
 @with_llm(spend_token=True)
@@ -121,17 +145,7 @@ def new_inquiry_chat(llm: LLM) -> Response:
             flash(f"Context not found: {context_name}", "danger")
             return make_response(render_template("error.html"), 400)
 
-    chat = create_inquiry_chat(topic, context)
-
-    try:
-        run_chat_round(llm, chat)
-    except LLMResponseError as e:
-        # On error, erase the nascent chat and tell the user what happened.
-        erase_chat(chat)
-        flash(str(e), 'danger')
-        return make_response(render_template("error.html"), 502)
-
-    return redirect(url_for("tutors.chat_interface", chat_id=chat.id))
+    return _start_chat(llm, build_inquiry_chat(topic, context))
 
 
 @bp.route("/new/guided", methods=["POST"])
@@ -148,26 +162,7 @@ def new_guided_chat(llm: LLM) -> Response:
         flash("Tutor not found.", "danger")
         return make_response(render_template("error.html"), 400)
 
-    chat = create_guided_chat(tutor_config)
-
-    if tutor_config.opening_message:
-        # Use the pre-generated/instructor-written opening message; no LLM call needed.
-        chat.messages.append({
-            'role': 'assistant',
-            'content': tutor_config.opening_message,
-        })
-        save_chat(chat)
-    else:
-        # Fallback: no saved opening message, generate one live.
-        try:
-            run_chat_round(llm, chat)
-        except LLMResponseError as e:
-            # On error, erase the nascent chat and tell the user what happened.
-            erase_chat(chat)
-            flash(str(e), 'danger')
-            return make_response(render_template("error.html"), 502)
-
-    return redirect(url_for("tutors.chat_interface", chat_id=chat.id))
+    return _start_chat(llm, build_guided_chat(tutor_config), tutor_config.opening_message)
 
 
 @bp.route("/<int:chat_id>")
@@ -217,65 +212,14 @@ def can_post_to_chat(chat: ChatData) -> bool:
     return _is_owner(chat) and _in_chat_class(chat) and check_access(Access.CLASS_ENABLED)
 
 
-def get_chat(chat_id: int) -> ChatData:
-    """ Load a chat, checking only that the current user may *view* it.
-    Use can_post_to_chat() before modifying it or sending it to an LLM.
-    """
-    chat_row = chats_data_source.get_row(chat_id)
-
-    chat_json = chat_row['chat_json']
-
-    try:
-        chat_data = msgspec.json.decode(chat_json, type=ChatData)
-    except msgspec.DecodeError as e:
-        current_app.logger.error(f"Failed to decode chat {chat_id} from database. Error: {e}")
-        raise DataAccessError from e
-
-    return msgspec.structs.replace(
-        chat_data,
-        id=chat_id,
-        user_id=chat_row['user_id'],
-        user_json=chat_row['user'],
-        class_id=chat_row['class_id'],
-        class_name=chat_row['class_name'],
-    )
-
-
-def save_chat(chat_data: ChatData) -> None:
-    # remove redundant items (already stored elsewhere in db)
-    # the Struct's omit_default=True will keep them from being encoded
-    filtered = msgspec.structs.replace(
-        chat_data,
-        id=None,
-        user_id=None,
-        user_json=None,
-        class_id=None,
-        class_name=None,
-    )
-
-    db = get_db()
-    db.execute(
-        "UPDATE chats SET chat_json=? WHERE id=?",
-        [msgspec.json.encode(filtered).decode(), chat_data.id]
-    )
-    db.commit()
-
-
-def erase_chat(chat_data: ChatData) -> None:
-    db = get_db()
-    db.execute("DELETE FROM chats WHERE id=?", [chat_data.id])
-    db.commit()
-
-
 def run_chat_round(llm: LLM, chat: ChatData) -> None:
     """ Run a single round of the given chat with the given LLM, without streaming.
 
-    Updates the chat in the database.  Raises LLMResponseError on failure.
+    Like stream_chat_round(), this does not save the chat.  Raises LLMResponseError on failure.
     """
     async def run() -> None:
         async for _ in stream_chat_round(llm, chat):
             pass
-        await analyze_chat(llm, chat)
     asyncio.run(run())
 
 
@@ -283,8 +227,9 @@ async def stream_chat_round(llm: LLM, chat: ChatData) -> AsyncGenerator[str, Non
     """ Run a single round of the given chat with the given LLM, yielding
     pieces of the response text.
 
-    The chat is only updated and saved once the full response has been received.
-    Raises LLMResponseError if there is no usable response.
+    The response is added to the chat object, but not saved: the caller must do
+    that once this is finished.  Raises LLMResponseError if there is no usable
+    response.
     """
     msgs = chat.openai_messages[:]
 
@@ -305,18 +250,17 @@ async def stream_chat_round(llm: LLM, chat: ChatData) -> AsyncGenerator[str, Non
         else:
             chat.usages.append(msgspec.convert(item.model_dump(), Usage))
 
-    # Update the chat w/ the response (and persist to the DB)
     chat.messages.append({
         'role': 'assistant',
         'content': response_txt,
     })
-    save_chat(chat)
 
 
-async def analyze_chat(llm: LLM, chat: ChatData) -> None:
-    """ Summarize/analyze the chat so far, if it is a guided chat, and save the results. """
-    if chat.mode != "guided":
-        return
+async def analyze_chat(llm: LLM, chat: ChatData) -> GuidedAnalysis | None:
+    """ Summarize/analyze the given guided chat so far.
+
+    Like stream_chat_round(), this does not save anything.  Returns None if there is no usable analysis.
+    """
 
     analyze_messages: list[ChatMessage] = [
         *chat.openai_messages,
@@ -329,15 +273,13 @@ async def analyze_chat(llm: LLM, chat: ChatData) -> None:
         },
     )
     if 'error' in analyze_response:
-        return  # already logged; keep the previous analysis
+        return None  # already logged
 
     try:
-        analysis = msgspec.json.decode(analyze_response_txt, type=GuidedAnalysis)
+        return msgspec.json.decode(analyze_response_txt, type=GuidedAnalysis)
     except msgspec.DecodeError:
         current_app.logger.warning(f"Invalid JSON response in analyze_chat: {analyze_response_txt}")
-    else:
-        chat.analysis = analysis
-        save_chat(chat)
+        return None
 
 
 @bp.route("/progress/<int:chat_id>")
@@ -364,7 +306,7 @@ class ErrorEvent(msgspec.Struct, tag="error"):
 ChatEvent: TypeAlias = DeltaEvent | DoneEvent | ErrorEvent
 
 
-async def _stream_chat_events(llm: LLM, chat: ChatData) -> AsyncGenerator[ChatEvent, None]:
+async def _stream_chat_events(llm: LLM, chat: ChatData, new_msg: str) -> AsyncGenerator[ChatEvent, None]:
     """ Run a chat round as a stream of events for the front-end.
 
     If the front-end receives neither a DoneEvent nor an ErrorEvent (e.g., the
@@ -372,11 +314,21 @@ async def _stream_chat_events(llm: LLM, chat: ChatData) -> AsyncGenerator[ChatEv
     happens before the DoneEvent is sent.  It must check the chat's saved messages
     before letting the user re-submit.
     """
+    num_saved = len(chat.messages)
+    chat.messages.append({
+        'role': 'user',
+        'content': new_msg,
+    })
     try:
         async for text in stream_chat_round(llm, chat):
             yield DeltaEvent(text)
+        # Save the new message and the response together, now that the response is complete.
+        save_new_messages(chat, num_saved=num_saved)
     except LLMResponseError as e:
         yield ErrorEvent(str(e))
+        return
+    except ChatChangedError:
+        yield ErrorEvent("Your message was not saved because this chat was changed elsewhere, such as in another tab. Reload the page to see the latest messages.")
         return
 
     try:
@@ -384,7 +336,19 @@ async def _stream_chat_events(llm: LLM, chat: ChatData) -> AsyncGenerator[ChatEv
     finally:
         # The chat has been saved, so analyze it even if the client has disconnected.
         # The stream stays open during the analysis; its end tells the front-end that the progress is up to date.
-        await analyze_chat(llm, chat)
+        await _update_analysis(llm, chat)
+
+
+async def _update_analysis(llm: LLM, chat: ChatData) -> None:
+    """ Analyze a chat, if it is a guided chat, and save the result. """
+    if chat.mode != "guided":
+        return
+    analysis = await analyze_chat(llm, chat)
+    if analysis is None:
+        return
+    # If the chat has changed, this is outdated: the chat has continued (and will be analyzed again) or was deleted.
+    with contextlib.suppress(ChatChangedError):
+        save_analysis(chat, analysis)
 
 
 def _encode_sse(events: AsyncGenerator[ChatEvent, None]) -> Iterator[bytes]:
@@ -423,15 +387,7 @@ def new_message(llm: LLM) -> Response | tuple[dict[str, str], int]:
         current_app.logger.warning("Rejecting chat message by user %d: not permitted to post to chat %d", get_auth().user_id, chat_id)
         return {"error": "You can only post to your own chats, from the class they were created in."}, 403
 
-    # Add the new message to the chat, but don't save it: it will be saved along
-    # with the response, if that succeeds.  (If it was not saved, the front-end
-    # lets the user re-submit it.)
-    chat.messages.append({
-        'role': 'user',
-        'content': new_msg,
-    })
-
     return Response(
-        stream_with_context(_encode_sse(_stream_chat_events(llm, chat))),
+        stream_with_context(_encode_sse(_stream_chat_events(llm, chat, new_msg))),
         mimetype="text/event-stream",
     )

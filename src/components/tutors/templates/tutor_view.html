@@ -188,6 +188,10 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
           console.log(`Fetch error: ${response}`);
         }
       },
+      unlockInput() {
+        this.loading = false;
+        this.$nextTick(() => { this.$refs.msgInput.focus(); });
+      },
       async sendMessage(formElement) {
         if (!this.currentMessage.trim() || this.loading || this.reloadNeeded) return;
 
@@ -247,6 +251,8 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
                 done = true;
                 newResponse.loading = false;
                 this.pending = null;
+                // The stream stays open while the progress is updated; let the user continue in the meantime.
+                this.unlockInput();
               }
             }
           }
@@ -267,10 +273,12 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
           }
         }
 
-        this.loading = false;
-        if (done) this.reloadProgress();
-        // refocus the message input textarea when done
-        this.$nextTick(() => { this.$refs.msgInput.focus(); });
+        if (done) {
+          // The input was already unlocked, and the user may have sent another message since, so leave it alone.
+          this.reloadProgress();
+        } else {
+          this.unlockInput();
+        }
       },
     })
   )

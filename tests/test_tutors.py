@@ -19,7 +19,7 @@ from openai.types.chat import ChatCompletionChunk
 from werkzeug.datastructures import ImmutableMultiDict
 from werkzeug.test import TestResponse
 
-from components.tutors.data import fmt_analysis
+from components.tutors.data import TutorsDeletionHandler, fmt_analysis
 from components.tutors.data_types import (
     ChatData,
     ContextDocument,
@@ -401,18 +401,23 @@ def test_post_message_guided_analysis(
     assert chat['analysis']['summary'] == summary
 
 
+def _post_until_done(client: AppClient, chat_id: int, message: str) -> TestResponse:
+    """ Post a message, but stop reading the response after the "done" event (before any analysis). """
+    response = client.post('/tutor/post_message.sse', data={'id': chat_id, 'message': message}, buffered=False)
+    for event in response.response:
+        assert isinstance(event, bytes)
+        if json.loads(event.removeprefix(b'data: '))['type'] == 'done':
+            return response
+    pytest.fail("No done event")
+
+
 def test_post_message_disconnect_before_analysis(
     app: Flask, instructor: AppClient, monkeypatch: pytest.MonkeyPatch, guided_chat_id: int,
 ) -> None:
     """The user is told the response is done before the analysis runs, and it still runs if they then disconnect."""
     _mock_llm(monkeypatch, _chunk('response', 'stop'), analysis='{"summary": "new_summary", "progress": []}')
 
-    response = instructor.post(
-        '/tutor/post_message.sse', data={'id': guided_chat_id, 'message': 'new_user_msg'}, buffered=False,
-    )
-    events = iter(response.response)
-    assert b'delta' in next(events)
-    assert b'done' in next(events)
+    response = _post_until_done(instructor, guided_chat_id, 'new_user_msg')
     chat = json.loads(_get_chat_json(app, guided_chat_id))
     assert chat['messages'][-1]['content'] == 'response'
     assert chat['analysis']['summary'] == 'old_summary'
@@ -420,6 +425,88 @@ def test_post_message_disconnect_before_analysis(
     response.close()
     chat = json.loads(_get_chat_json(app, guided_chat_id))
     assert chat['analysis']['summary'] == 'new_summary'
+
+
+def test_post_message_during_analysis(
+    app: Flask, instructor: AppClient, monkeypatch: pytest.MonkeyPatch, guided_chat_id: int,
+) -> None:
+    """If the user sends a message during an analysis, no messages are lost, and the newer analysis is kept."""
+    _mock_llm(monkeypatch, _chunk('response1', 'stop'), analysis='{"summary": "outdated", "progress": []}')
+    first = _post_until_done(instructor, guided_chat_id, 'msg1')  # saved, but not yet analyzed
+
+    _mock_llm(monkeypatch, _chunk('response2', 'stop'), analysis='{"summary": "newer", "progress": []}')
+    second = instructor.post('/tutor/post_message.sse', data={'id': guided_chat_id, 'message': 'msg2'})
+    assert _get_events(second)[-1]['type'] == 'done'
+
+    _mock_llm(monkeypatch, analysis='{"summary": "outdated", "progress": []}')
+    first.close()  # the first analysis now runs
+
+    chat = json.loads(_get_chat_json(app, guided_chat_id))
+    assert [msg['content'] for msg in chat['messages']] == ['msg1', 'response1', 'msg2', 'response2']
+    assert chat['analysis']['summary'] == 'newer'
+
+
+def test_post_message_during_response(
+    app: Flask, instructor: AppClient, monkeypatch: pytest.MonkeyPatch, guided_chat_id: int,
+) -> None:
+    """If the chat changes during a response (e.g., from another tab), the user gets an error, and the other change is kept."""
+    _mock_llm(monkeypatch, _chunk('response1'), _chunk('', 'stop'), analysis='{"summary": "outdated", "progress": []}')
+    first = instructor.post(
+        '/tutor/post_message.sse', data={'id': guided_chat_id, 'message': 'msg1'}, buffered=False,
+    )
+    first_events = iter(first.response)
+    assert b'response1' in next(first_events)  # started, but not yet saved
+
+    _mock_llm(monkeypatch, _chunk('response2', 'stop'), analysis='{"summary": "newer", "progress": []}')
+    second = instructor.post('/tutor/post_message.sse', data={'id': guided_chat_id, 'message': 'msg2'})
+    assert _get_events(second)[-1]['type'] == 'done'
+    after_second = _get_chat_json(app, guided_chat_id)
+
+    remaining = b''.join(event for event in first_events if isinstance(event, bytes))
+    assert b'"type":"error"' in remaining
+    assert b'was not saved' in remaining
+    assert b'"type":"done"' not in remaining
+
+    assert _get_chat_json(app, guided_chat_id) == after_second
+    chat = json.loads(after_second)
+    assert [msg['content'] for msg in chat['messages']] == ['msg2', 'response2']
+    assert chat['analysis']['summary'] == 'newer'
+
+
+def test_chat_deleted_during_analysis(
+    app: Flask, instructor: AppClient, monkeypatch: pytest.MonkeyPatch, guided_chat_id: int,
+) -> None:
+    """A deleted chat stays deleted, even if an analysis was in progress."""
+    _mock_llm(monkeypatch, _chunk('response', 'stop'), analysis='{"summary": "new_summary", "progress": []}')
+    response = _post_until_done(instructor, guided_chat_id, 'msg')
+    with app.app_context():
+        TutorsDeletionHandler.delete_user_data(11)
+        get_db().commit()
+
+    response.close()  # the analysis now runs
+    assert _get_chat_json(app, guided_chat_id) == '{}'
+
+
+@pytest.mark.parametrize("opening", ['opening_msg', ''])
+def test_new_guided_chat_opening(
+    app: Flask, instructor: AppClient, monkeypatch: pytest.MonkeyPatch, opening: str,
+) -> None:
+    """A guided chat starts with its tutor's opening message, or a generated one if there is none.  Neither case is analyzed."""
+    _mock_llm(monkeypatch, _chunk('generated_msg', 'stop'), analysis='{"summary": "unexpected", "progress": []}')
+    config = TutorConfig(name='tutor1', topic='t', context='c', opening_message=opening)
+    with app.app_context():
+        db = get_db()
+        cur = db.execute(
+            "INSERT INTO config_items (class_id, item_type, name, class_order, available, config) VALUES (2, 'guided_tutor', 'tutor1', 0, '0001-01-01', ?)",
+            [config.to_json()],
+        )
+        db.commit()
+
+    response = instructor.post('/tutor/new/guided', data={'tutor_id': cur.lastrowid})
+    assert response.status_code == 302
+    chat = json.loads(_get_chat_json(app, int(response.location.rpartition('/')[2])))
+    assert [msg['content'] for msg in chat['messages'][1:]] == [opening or 'generated_msg']
+    assert chat['analysis']['summary'] == ''
 
 
 def test_post_message_class_disabled(app: Flask, client: AppClient) -> None:
@@ -600,8 +687,7 @@ def test_chat_save_and_retrieve(app: Flask, client: AppClient) -> None:
 
 def test_inquiry_chat_uses_selected_context(app: Flask, client: AppClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """An inquiry chat includes the selected context's prompt text."""
-    # The chat is saved before the first LLM round, so skip the LLM call.
-    monkeypatch.setattr("components.tutors.chat.run_chat_round", lambda *_args, **_kwargs: None)
+    _mock_llm(monkeypatch, _chunk('generated_msg', 'stop'))
 
     client.login('testuser', 'testpassword')
     response = client.get('/classes/switch/2')
