@@ -190,7 +190,10 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
       },
       unlockInput() {
         this.loading = false;
-        this.$nextTick(() => { this.$refs.msgInput.focus(); });
+        // on touch-only devices, focusing could open an on-screen keyboard over the response
+        if (matchMedia('(hover: none) and (pointer: coarse)').matches) return;
+        // don't scroll, as the user may be reading
+        this.$nextTick(() => { this.$refs.msgInput.focus({ preventScroll: true }); });
       },
       async sendMessage(formElement) {
         if (!this.currentMessage.trim() || this.loading || this.reloadNeeded) return;
@@ -321,6 +324,7 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
   }
   .chat_message_user_contents {
     white-space: pre-wrap;
+    scroll-margin-top: 3em;  /* leave room for the role label when scrolled into view */
   }
   /* Grow the textarea to fit its contents: a hidden copy of the text in ::after
      shares its grid cell and so sets its height.  Both must be styled the same. */
@@ -456,7 +460,7 @@ window.md.renderer.rules.math_block = (tokens, idx) => `\\[${md.utils.escapeHtml
                        :class="`chat_message_${msg.role}`"
                        x-effect="msg.content + msg.loading /* hacky way to trigger the effect */; $nextTick(() => renderMathInElement($el));">
                     <template x-if="msg.role === 'user'">
-                      <div class="chat_message_user_contents" x-text="msg.content">
+                      <div class="chat_message_user_contents" x-text="msg.content" x-init="$nextTick(() => $el.scrollIntoView({ behavior: 'smooth' }))">
                       </div>
                     </template>
                     <template x-if="msg.role !== 'user'">
