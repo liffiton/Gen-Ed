@@ -46,6 +46,9 @@ SPDX-License-Identifier: AGPL-3.0-only
         get hasQuestions() {
           return this.hasObjectives && this.tutor.objectives.some(obj => obj.questions.length);
         },
+        get hasQuestionsForAll() {
+          return this.hasObjectives && this.tutor.objectives.every(obj => obj.questions.length);
+        },
         get hasOpening() {
           return !!this.tutor.opening_message;
         },
@@ -354,11 +357,14 @@ SPDX-License-Identifier: AGPL-3.0-only
       <div class="field is-horizontal mt-5">
         <div class="field-label is-normal"><!-- spacing --></div>
         <div class="field-body">
-          <div class="field is-grouped">
+          <div class="field is-grouped is-align-items-center">
             <div class="control">
-              <button class="button is-link" type="submit" :disabled="loading || !hasQuestions" formaction="{{ form_save_action }}">
+              <button class="button is-link" type="submit" :disabled="loading || !hasQuestionsForAll" formaction="{{ form_save_action }}">
                 Save Tutor
               </button>
+            </div>
+            <div class="control has-text-danger-dark is-italic" x-show="!hasQuestionsForAll">
+              The tutor plan must have at least one objective and one question for every objective.
             </div>
             <div class="control">
               <button class="button is-light" type="button" @click="reset_form">
