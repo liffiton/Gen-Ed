@@ -27,17 +27,17 @@ SPDX-License-Identifier: AGPL-3.0-only
 
           <div class="field is-horizontal">
             <div class="field-label is-medium">
-              <label class="label" for="topic">Topic:</label>
+              <label class="label" for="tutor_id">Topic:</label>
             </div>
             <div class="field-body">
               {% if tutors | length == 1 %}
                 <div class="input is-medium">{{ tutors[0].name }}</div>
-                <input type="hidden" name="tutor_id" value="{{ tutors[0].row_id }}">
+                <input type="hidden" name="tutor_id" id="tutor_id" required value="{{ tutors[0].row_id }}">
               {% else %}
               <div class="field">
                 <div class="control">
                   <div class="select is-medium">
-                    <select name="tutor_id">
+                    <select name="tutor_id" id="tutor_id" required>
                       <option disabled selected value="">Please select</option>
                       {% for tutor in tutors %}
                         <option value="{{ tutor.row_id }}">{{ tutor.name }}</option>
@@ -85,7 +85,7 @@ SPDX-License-Identifier: AGPL-3.0-only
             <div class="field-body">
               <div class="field">
                 <div class="control">
-                  <input class="input is-medium" name="topic" id="topic">
+                  <input class="input is-medium" name="topic" id="topic" required>
                 </div>
               </div>
             </div>
