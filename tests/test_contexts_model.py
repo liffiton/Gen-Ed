@@ -65,6 +65,7 @@ def test_from_request_form_defaults_missing_optional_fields() -> None:
     assert item.details == ''
     assert item.guidance == ''
     assert item.avoid == ''
+    assert item.documents == []
 
 
 def test_to_json_includes_config_and_excludes_row_id() -> None:

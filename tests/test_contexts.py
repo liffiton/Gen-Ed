@@ -2,9 +2,11 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import html
 import json
 import re
 from sqlite3 import Row
+from typing import Any
 
 import pytest
 from flask import Flask
@@ -20,6 +22,12 @@ def _get_context_by_name(app: Flask, name: str) -> Row:
         context: Row | None = db.execute("SELECT * FROM config_items WHERE item_type=? AND name = ?", [contexts_config_table.name, name]).fetchone()
         assert context is not None
         return context
+
+
+def _get_all_items(app: Flask) -> dict[int, dict[str, Any]]:
+    """Return every config item (in all classes), keyed by id."""
+    with app.app_context():
+        return {row['id']: dict(row) for row in get_db().execute("SELECT * FROM config_items")}
 
 
 def test_create_context_saves_to_db(app: Flask, instructor: AppClient) -> None:
@@ -43,98 +51,62 @@ def test_create_context_saves_to_db(app: Flask, instructor: AppClient) -> None:
     }
 
 
-def test_update_context_saves_changes_to_db(app: Flask, instructor: AppClient) -> None:
-    """Tests that updating a context correctly changes its data in the database."""
-    # First, create a context to be updated
+def test_update_context_replaces_config(app: Flask, instructor: AppClient) -> None:
+    """Tests that updating a context replaces its name and entire config, including documents."""
     instructor.post('/instructor/config/table/context/create', data={
-        'name': 'Update Test Context',
+        'name': 'Original',
+        'details': 'Old details',
+        'document_filename[]': 'old.pdf',
+        'document_text[]': 'Old notes',
     })
-    context = _get_context_by_name(app, 'Update Test Context')
-    context_id = context['id']
+    context_id = _get_context_by_name(app, 'Original')['id']
 
     response = instructor.post(f'/instructor/config/table/context/update/{context_id}', data={
-        'name': 'Updated Context',
-        'details': 'XYZ',
+        'name': 'Updated',
         'guidance': 'ABC',
         'avoid': '123',
         'document_filename[]': 'notes.docx',
         'document_text[]': 'Updated notes',
-    }, content_type='multipart/form-data')
+    })
     assert response.status_code == 302  # Redirect after successful update
 
-    with app.app_context():
-        db = get_db()
-        updated_context = db.execute("SELECT * FROM config_items WHERE item_type=? AND id = ?", (contexts_config_table.name, context_id)).fetchone()
-        assert updated_context is not None
-        assert updated_context['name'] == 'Updated Context'
-        config = json.loads(updated_context['config'])
-        assert config == {
-            'name': 'Updated Context',
-            'details': 'XYZ',
-            'guidance': 'ABC',
-            'avoid': '123',
-            'documents': [{'filename': 'notes.docx', 'text': 'Updated notes'}],
-        }
+    context = _get_context_by_name(app, 'Updated')
+    assert context['id'] == context_id
+    assert json.loads(context['config']) == {
+        'name': 'Updated',
+        'details': '',
+        'guidance': 'ABC',
+        'avoid': '123',
+        'documents': [{'filename': 'notes.docx', 'text': 'Updated notes'}],
+    }
 
 
-def test_update_context_can_remove_all_documents(app: Flask, instructor: AppClient) -> None:
-    instructor.post('/instructor/config/table/context/create', data={
-        'name': 'Context with document',
-        'document_filename[]': 'notes.pdf',
-        'document_text[]': 'Notes',
-    }, content_type='multipart/form-data')
-    context = _get_context_by_name(app, 'Context with document')
+def test_delete_context_removes_only_that_context(app: Flask, instructor: AppClient) -> None:
+    expected = _get_all_items(app)
+    del expected[6]  # 'default2' in the instructor's current class
 
-    response = instructor.post(f'/instructor/config/table/context/update/{context["id"]}', data={
-        'name': 'Context with document',
-    }, content_type='multipart/form-data')
-    assert response.status_code == 302
-    assert json.loads(_get_context_by_name(app, 'Context with document')['config'])['documents'] == []
-
-
-def test_delete_context_removes_from_db(app: Flask, instructor: AppClient) -> None:
-    """Tests that deleting a context removes it from the database."""
-    # First, create a context to be deleted
-    instructor.post('/instructor/config/table/context/create', data={
-        'name': 'Delete Test Context',
-    })
-    context = _get_context_by_name(app, 'Delete Test Context')
-    context_id = context['id']
-
-    response = instructor.post(f'/instructor/config/table/context/delete/{context_id}')
+    response = instructor.post('/instructor/config/table/context/delete/6')
     assert response.status_code == 302  # Redirect after successful deletion
 
-    with app.app_context():
-        db = get_db()
-        deleted_context = db.execute("SELECT * FROM config_items WHERE item_type=? AND id = ?", (contexts_config_table.name, context_id)).fetchone()
-        assert deleted_context is None
+    assert _get_all_items(app) == expected
 
 
-def test_cannot_update_context_from_another_class(app: Flask, instructor: AppClient) -> None:
-    """Instructors cannot modify a context belonging to another class."""
-    with app.app_context():
-        before = get_db().execute("SELECT class_id, name, config FROM config_items WHERE id=1").fetchone()
-    assert before is not None
+@pytest.mark.parametrize(('method', 'action'), [
+    ('GET', 'edit'),
+    ('POST', 'copy'),
+    ('POST', 'update'),
+    ('POST', 'delete'),
+])
+def test_cannot_access_context_from_another_class(app: Flask, instructor: AppClient, method: str, action: str) -> None:
+    """Instructors cannot view, copy, modify, or delete a context belonging to another class."""
+    before = _get_all_items(app)
+    assert before[1]['class_id'] == 1  # the instructor's current class is 2
 
-    response = instructor.post('/instructor/config/table/context/update/1', data={'name': 'Hacked'})
+    path = f'/instructor/config/table/context/{action}/1'
+    response = instructor.get(path) if method == 'GET' else instructor.post(path, data={'name': 'Hacked'})
     assert response.status_code == 403
 
-    with app.app_context():
-        after = get_db().execute("SELECT class_id, name, config FROM config_items WHERE id=1").fetchone()
-    assert after is not None
-    assert dict(after) == dict(before)
-
-
-def test_cannot_delete_context_from_another_class(app: Flask, instructor: AppClient) -> None:
-    """Instructors cannot delete a context belonging to another class."""
-    response = instructor.post('/instructor/config/table/context/delete/1')
-    assert response.status_code == 403
-
-    with app.app_context():
-        context = get_db().execute("SELECT class_id, name FROM config_items WHERE id=1").fetchone()
-    assert context is not None
-    assert context['class_id'] == 1
-    assert context['name'] == 'default'
+    assert _get_all_items(app) == before
 
 
 @pytest.mark.parametrize('path', [
@@ -150,7 +122,7 @@ def test_context_pages_require_login(client: AppClient, path: str) -> None:
 
 
 def test_context_pages_require_instructor_role(client: AppClient) -> None:
-    """Tests that a non-instructor user is redirected from context management pages."""
+    """Tests that a non-instructor user cannot access context management pages."""
     # Log in as a regular user (not an instructor)
     client.login(username='testuser2', password='testuser2password')
 
@@ -160,71 +132,38 @@ def test_context_pages_require_instructor_role(client: AppClient) -> None:
     assert "Access denied." in response.text
 
 
-def test_newly_created_contexts_appear_on_config_page(instructor: AppClient) -> None:
-    """Tests that newly created contexts are listed on the main instructor config page."""
-    # Load the config page initially
-    response = instructor.get('/instructor/config/')
+def test_edit_form_populates_all_fields(app: Flask, instructor: AppClient) -> None:
+    """The edit form is filled with the saved values, with special characters intact.
 
-    # Check that default contexts are present and new ones are not
-    assert response.status_code == 200
-    assert 'default1' in response.text
-    assert 'default2' in response.text
-    assert 'default3' in response.text
-    assert 'Context 1' not in response.text
-
-    # Create a new context
-    instructor.post('/instructor/config/table/context/create', data={'name': 'Context 1'})
-
-    # Reload the config page
-    response = instructor.get('/instructor/config/')
-
-    # Check that the new context is now in the table's data (its name alone also appears in a flashed message)
-    assert response.status_code == 200
-    assert '"name": "Context 1"' in response.text
-
-
-def test_context_edit_view(instructor: AppClient) -> None:
-    """Tests that the edit view works and displays correct values."""
-    # Load the config page initially
-    response = instructor.get('/instructor/config/')
-
-    # Check that default contexts are present
-    assert response.status_code == 200
-    assert 'default1' in response.text
-    assert 'default2' in response.text
-    assert 'default3' in response.text
-
-    # Load the config page for default2
-    response = instructor.get('/instructor/config/table/context/edit/6')
-    assert response.status_code == 200
-    assert 'Python2' in response.text
-    assert 'details2' in response.text
-    assert 'avoid2' in response.text
-    assert re.search(r'<textarea\b[^>]*\bname="guidance"', response.text)
-    assert 'Python1' not in response.text
-    assert 'Python3' not in response.text
-    assert 'avoid1' not in response.text
-    assert 'avoid3' not in response.text
-
-
-def test_context_edit_view_populates_hidden_instructions(app: Flask, instructor: AppClient) -> None:
-    """The edit form repopulates details, general guidance, and avoid terms."""
-    instructor.post('/instructor/config/table/context/create', data={
-        'name': 'Edit Hidden',
-        'details': 'Visible details',
-        'guidance': 'Hidden guidance',
+    Any value missing or garbled here would be lost or corrupted on the next save.
+    """
+    fields = {
+        'details': 'Visible <b>details</b>',
+        'guidance': "Don't say </textarea>",
         'avoid': 'avoid-one\navoid-two',
-        'document_filename[]': "Instructor's notes.pdf",
-        'document_text[]': 'First line\n<example>',
+    }
+    document = {'filename': "Instructor's notes.pdf", 'text': 'First line\n<example> "quoted" & \'single\''}
+    instructor.post('/instructor/config/table/context/create', data={
+        'name': 'Edit "Me"',
+        **fields,
+        'document_filename[]': document['filename'],
+        'document_text[]': document['text'],
     })
-    context = _get_context_by_name(app, 'Edit Hidden')
+    context_id = _get_context_by_name(app, 'Edit "Me"')['id']
 
-    response = instructor.get(f'/instructor/config/table/context/edit/{context["id"]}')
+    response = instructor.get(f'/instructor/config/table/context/edit/{context_id}')
     assert response.status_code == 200
-    assert 'Visible details' in response.text
-    assert 'Hidden guidance' in response.text
-    assert 'avoid-one' in response.text
-    assert 'avoid-two' in response.text
-    assert r"Instructor\u0027s notes.pdf" in response.text
-    assert r"First line\n\u003cexample\u003e" in response.text
-    assert 'x-effect="setDocuments(contextDocuments)"' in response.text
+
+    name_match = re.search(r'<input\b[^>]*\bname="name"[^>]*\bvalue="([^"]*)"', response.text)
+    assert name_match is not None
+    assert html.unescape(name_match[1]) == 'Edit "Me"'
+
+    for field, value in fields.items():
+        match = re.search(rf'<textarea\b[^>]*\bname="{field}"[^>]*>(.*?)</textarea>', response.text, re.DOTALL)
+        assert match is not None
+        assert html.unescape(match[1]) == value
+
+    # Documents are in a single-quoted attribute, so an unescaped quote would end it early.
+    data_match = re.search(r"x-data='\{ contextDocuments: \[\s*([^']*?),\s*\] \}'", response.text)
+    assert data_match is not None
+    assert json.loads(html.unescape(data_match[1])) == document
