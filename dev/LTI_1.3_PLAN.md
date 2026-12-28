@@ -2,7 +2,7 @@
 
 Status: **ready to start Phase 0 and the Canvas trial (Phase 1).** Items marked **[verify]** are
 assumptions for the trial to confirm. Trial items 1-3 must pass before the Phase 2 migration is merged;
-Phase 1 says what each other item blocks.
+Phase 1 says what each other item blocks. Last checked against the code on 2026-12-27 (`4ac6714`).
 
 ---
 
@@ -183,7 +183,9 @@ CREATE INDEX auth_lti_by_user ON auth_lti(user_id);
 - **Why not `auth_external`:** it holds one ID per user, so linked accounts would need its primary key
   changed and the table rebuilt. A separate table also uses a real foreign key instead of a registration
   ID inside a string. `auth_external` stays as it is, and holds a user's 1.1 ID, if any.
-- User deletion must also delete the user's `auth_lti` rows. 1.3 users keep the `lti` auth provider.
+- User deletion (`delete_user_data()` in `data_deletion.py`) must also delete the user's `auth_lti` rows.
+  Otherwise, a deleted user's next launch would find their old, deleted account and not log them in.
+- 1.3 users keep the `lti` auth provider.
 
 **Account linking (temporary, removed with 1.1).** Without it, someone in a mixed course would get
 two accounts depending on which link they click, splitting their history and letting a deactivated
@@ -465,7 +467,9 @@ None of this depends on the trial, and it can be deployed right away.
 2. **Separate shared logic from 1.1 code,** with no change in behavior, under the existing tests:
    - a version-neutral launch dataclass, used by class, user, and role setup;
    - the picker's list of items (`_lti_select_options()` in `class_config/base.py`) from its 1.1 JSON;
-   - `_resolve_deep_link()`'s lookup and access checks from its URL building;
+   - `_resolve_deep_link()`'s lookup and access checks from its URL building (it and the picker already
+     share `get_available_config_tables()` and `get_available_share_links()` from `component_registry.py`;
+     1.3 should use them too);
    - a function that builds saved-link URLs without using the 1.1 view's endpoint name.
 3. **Arrange the module** as a `gened/lti/` package, so that Phase 6 mostly deletes whole files:
 
@@ -479,6 +483,8 @@ None of this depends on the trial, and it can be deployed right away.
    v11.py            1.1 launch, reload_consumers(), config.xml, 1.1 picker format
    transition.py     account linking and the wrong-registration check
    ```
+
+   Update the mention of `lti.py` in `DEVELOPING.md`.
 4. **Check the Moodle docs.** Moodle 4.3+ reportedly no longer allows the manually configured activities they
    describe.
 
@@ -533,6 +539,7 @@ production. Set the migration's date when merging.
      `lti11_last_launch`, add the new columns and indexes, copy `name` to `lti11_key` and non-blank secrets
      to `lti11_secret`, then drop `lti_secret` and the redundant `consumers_idx`. `lti11_key` must be filled
      before `lti11_secret`, because of its `CHECK`.
+   - Recreate the `classes_lti_by_consumer_context` index under a name without "consumer".
    - Use an explicit `BEGIN`/`COMMIT`, with `PRAGMA foreign_keys = OFF` before it. `flask migrate` adds no
      transaction, so a failure would otherwise leave the database half-migrated.
 2. Update everything that uses `consumers`: `llm.py`, `classes.py`, `app_data.py` (filter), `base.py`
@@ -541,15 +548,19 @@ production. Set the migration's date when merging.
    Rename "consumer" in admin URLs, filters, and labels too.
    `reload_consumers()` must load only rows with both an `lti11_key` and a non-blank `lti11_secret`;
    `pylti` would otherwise accept launches signed with an empty secret.
-3. Automatic key creation and `/lti/jwks.json`.
-4. The shared tool configuration and `/lti/config.json`.
-5. Registration form with status, 1.3 fields, the Canvas and Moodle presets, setup values and
+3. Delete `auth_lti` rows in `delete_user_data()`, with a test in `test_privacy.py`.
+4. Automatic key creation and `/lti/jwks.json`.
+5. The shared tool configuration and `/lti/config.json`.
+6. Registration form with status, 1.3 fields, the Canvas and Moodle presets, setup values and
    instructions, validation, and the editing/deletion guards.
 
-**Testing the migration:** `tests/test_migrations.py` starts from the *current* schema, so it can't test this.
-Add a fixture with a frozen copy of the old tables, migrate it, and compare the result with a new database.
+**Testing the migration:** `tests/test_migrations.py` tests only the migration runner, with throwaway scripts on
+a database that already has the *current* schema, so it can't test this. Add a fixture with a frozen copy of the
+old tables, migrate it, and compare the result with a new database (ignoring column order, which will differ).
 Include blank and `NULL` secrets, and check that existing 1.1 launches still find their classes and
-users. Then rehearse on a copy of each production database, running `PRAGMA foreign_key_check` first.
+users. These tests can be deleted once the migration has been applied everywhere.
+
+Then rehearse on a copy of each production database, running `PRAGMA foreign_key_check` first.
 
 **Deploying:** the old code can't run on the new schema, even for non-LTI users. Stop the server, back up,
 migrate, and start the new code, preferably between terms. If a problem shows up at once, restore the
@@ -568,8 +579,9 @@ from `migrations`, or it won't run again). Once 1.3 accounts exist, reversing lo
 
 Test setup: a harness that signs ID tokens with a test RSA key and simulates the login redirect and
 launch POST, plus a 1.3 registration in `tests/test_data.sql`. Port the 1.1 tests for roles, class
-creation and renaming, and keeping users separate; keep the 1.1 versions until Phase 6. Put the 1.3
-credentials on an existing test registration, as `test_consumer_admin.py` depends on the number of rows.
+creation and renaming, keeping users separate, and launching after a class was closed (which creates a new
+class); keep the 1.1 versions until Phase 6. Put the 1.3 credentials on an existing test registration, as
+`test_consumer_admin.py` depends on the number of rows.
 
 Test: unknown issuer or client ID, bad signature, expired token, missing `exp` or `iat`, state or
 nonce mismatch, missing, expired, or altered launch cookie, resubmission after the cookie is cleared (on
@@ -637,8 +649,11 @@ has no deadline, so contact any that remain.
   `VACUUM`, to remove them and the old secrets from the file. Anyone who never launched through 1.3 will get a
   new account if they return.
 - Keep rows for schools that never moved to 1.3, so their old classes still have an owner.
-- Keep `/lti/` working as a link identifier (Decision 5). Opened directly, it should say that the link uses
-  a retired version of LTI.
+- Keep `/lti/` working as a link identifier (Decision 5), and replace the 1.1 launch view with a static page
+  saying that the link uses a retired version of LTI. It must accept GET (today `/lti/` is POST-only, so
+  opening it directly gives a 405 error) and POST (from any remaining 1.1 links). Keep `@allow_cross_origin`
+  on it, or those POSTs would get a bare 403 error. This is safe only because the page ignores the request
+  and changes nothing; say so in a comment, as the decorator is otherwise for views that authenticate requests.
 
 ### Later: Dynamic Registration
 
