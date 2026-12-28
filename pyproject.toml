@@ -84,6 +84,8 @@ ignore = [
     "S311",   # pseudo-random number generators
     "TRY400", # logger.error() inside except block
     "G004",   # f-string in logging statement
+    "EM",     # string literals / f-strings in exceptions
+    "TRY003", # long messages outside exception classes
     "Q",      # string quoting
     "D",      # docstrings
     "ANN",    # type annotation
