@@ -1,6 +1,7 @@
 # LTI 1.3 Migration Plan
 
-Status: **Phase 0 is complete and deployed (2026-12-28). Next: the Canvas and Moodle trials (Phase 1).**
+Status: **Phase 0 is complete and deployed (2026-12-28). Next: build the core 1.3 launch code
+and run the Canvas and Moodle trials (Phase 1).**
 Items marked **[verify]** are assumptions for the trials to confirm. Trial items 1-3 must pass before the
 Phase 2 migration is merged; Phase 1 says what each other item blocks. Last checked against the code
 on 2026-12-28 (the Phase 0 changes, on top of `cfd3096`).
@@ -508,44 +509,96 @@ None of this depends on the trial. It added one column, which the previous code 
    - **The 1.1 picker doesn't work on Moodle:** it opens, but Moodle rejects our reply because it has no OAuth
      signature. The docs don't mention the picker. The signed 1.3 reply (Phase 4) should fix this.
 
-### Phase 1: Canvas and Moodle trials
+### Phase 1: Core launch code and trials
 
-Build a minimal, throwaway 1.3 launch. Check the basic flow first against the IMS reference tool
-(`lti-ri.imsglobal.org`), which needs no LMS access.
+No 1.3 code exists yet. This phase writes the parts that don't depend on the trial results (login, token
+validation, cookies, signing) and uses them to find out what real LMSs send and how they behave. **This is real
+code, written to be kept,** on a branch of this codebase, so the existing 1.1 code is there too.
 
-- **Canvas:** use our own institution's site, with IT's help, in January 2027. It needs a Canvas admin who can
-  create developer keys, and a course that already uses our 1.1 tool. IT's time is limited, so do items 1-5
-  first. If this isn't possible by mid-February, use a self-hosted Canvas for what it can cover.
-- **Moodle:** use a local Moodle container, which needs no outside help. A Podman pod with
+For now, a 1.3 launch stops after validation and shows what it received. It creates no users or classes, logs no
+one in to the app, and doesn't change the database schema. Class matching and account linking do depend on the
+results, so they wait for Phase 3.
+
+The launch code stays unmerged and out of production until Phase 3 completes it. A 1.3 tool on the production domain
+could take over real 1.1 links, and how to limit that is one of the things being tested (items 7 and 8).
+
+Mark each step `[x]` when done, with the date and a short note of the result. For trial items, note the LMS
+too. Leave out names, emails, and tokens.
+
+**Step A: Write the core launch code**
+
+To keep (in `gened/lti/v13.py`, with tests):
+
+- [ ] **A1.** `/lti/login` and `/lti/launch`, using `pylti1p3next` with the overrides in Decision 1, the launch cookie
+  in Decision 4, and validation of the token and message type. (All items)
+- [ ] **A2.** The partitioned session cookie in iframes (Decision 4). (Item 4)
+- [ ] **A3.** `/lti/jwks.json`, and the signed picker reply with its auto-submit page. (Items 2, 4, and 6)
+- [ ] **A4.** Tests: the signing harness, and those listed under Phase 3 for tokens, state, and cookies.
+
+Temporary (keep it separate from the code above, so that it is easy to replace):
+
+- [ ] **A5.** Registrations and the signing key read from local configuration. Phase 2 moves both to the database.
+- [ ] **A6.** A results page showing the token's claims, including the query parameters of `target_link_uri`, with a
+  link to a second page that shows whether the session survived. Phase 3 replaces it. (Items 1-6)
+- [ ] **A7.** A dummy picker offering one fixed link, in the saved-link format. Phase 4 replaces it. (Items 2, 4,
+  and 6)
+- [ ] **A8.** A way to see the context ID, user ID, and roles from 1.1 launches, for comparison. (Items 1-3)
+
+**Step B: Set up the test sites**
+
+- [ ] **B1.** An HTTPS test server, reachable by Canvas, running this branch with its own database. Add a 1.1
+  consumer there as usual. The same server must handle both 1.1 and 1.3, because Canvas matches 1.1 links to a
+  1.3 tool by URL and domain. No production connection is needed.
+- [ ] **B2.** IMS reference tool (`lti-ri.imsglobal.org`): a mock LMS for checking the basic flow without real LMS
+  access. Optional; skip it if it is down or awkward to use.
+- [ ] **B3.** Moodle: a local container, which needs no outside help. A Podman pod with
   `moodlehq/moodle-php-apache:8.4`, `postgres:17`, and Moodle 5.3 worked for Phase 0. It needs `composer install
   --no-dev`, `max_input_vars=5000`, and `APACHE_DOCUMENT_ROOT` set to Moodle's `public/` folder.
+- [ ] **B4.** Canvas: our own institution's site, with IT's help, in January 2027. It needs a Canvas admin who can
+  create developer keys, and a test course with test users. If this isn't possible by mid-February, use a
+  self-hosted Canvas for what it can cover.
+- [ ] **B5.** In the Moodle and Canvas test courses, install the test server's **1.1** tool first, add links
+  (including a deep link, on Canvas), and launch them to record the 1.1 values. Then install the 1.3 tool. For
+  these trials, an "existing 1.1 link" is just one made before the 1.3 tool was installed.
+  Finish A3 and A5 before installing the 1.3 tool: the LMS asks for our JWKS URL during setup, though our key is
+  used only for picker replies.
 
-**Must pass before the Phase 2 migration is merged** (from the contents of a few real launches):
+**Step C: Run the trials**
 
-1. Context IDs match between 1.1 and 1.3 (Decision 2).
-2. The 1.1 user ID can be recovered (Decision 3). On Canvas, the `lti1p1` claim arrives on migrated links,
-   menu launches, picker launches, and picker-created links, and its `user_id` matches the 1.1 one. On
-   Moodle, `sub` does.
-3. Role URIs for instructors and TAs are as expected (Decision 7).
+Check the basic flow on the reference tool or Moodle before using Canvas. IT's time is limited, so on Canvas do
+items 1-5 first.
 
-**Needed for Phases 3 and 4:**
+*Must pass before the Phase 2 migration is merged* (from the contents of a few real launches):
 
-4. New-tab, iframe, and picker launches work, and Canvas opens picker-created links in a new tab
-   (Decision 8). Include Safari, Firefox, and the Canvas mobile apps, with both cookies partitioned, and
-   check that the page *after* the launch is still logged in (Decision 4).
-5. An existing 1.1 deep link launched through 1.3 keeps its query parameters (Decision 5).
-6. `oauth_consumer_key` in the `lti1p1` claim names the 1.1 key that the course was using, on menu and picker
-   launches as well as migrated links. Note what it contains after the 1.1 tool is deleted (Decision 2).
+- [ ] **Item 1.** Context IDs match between 1.1 and 1.3 (Decision 2).
+- [ ] **Item 2.** The 1.1 user ID can be recovered (Decision 3). On Canvas, the `lti1p1` claim arrives on migrated
+  links, menu launches, picker launches, and picker-created links, and its `user_id` matches the 1.1 one. On
+  Moodle, `sub` does.
+- [ ] **Item 3.** Role URIs for instructors and TAs are as expected (Decision 7).
 
-**Needed for Phase 5:**
+*Needed for Phases 3 and 4:*
 
-7. Which courses can use the tool right after setup, and whether courses where it is unavailable keep
-   launching 1.1 (Decision 9).
-8. What happens to 1.1 links, a course-level 1.3 install, and an availability exception when a course is
-   copied. Also check that a course-level install leaves other courses' 1.1 links alone.
-9. Turning off or removing the 1.3 tool returns links to 1.1 (see "Backing out").
+- [ ] **Item 4.** New-tab, iframe, and picker launches work, and Canvas opens picker-created links in a new tab
+  (Decision 8). Include Safari, Firefox, and the Canvas mobile apps, with both cookies partitioned, and
+  check that the page *after* the launch still has its session (Decision 4).
+- [ ] **Item 5.** An existing 1.1 deep link launched through 1.3 keeps its query parameters (Decision 5).
+- [ ] **Item 6.** `oauth_consumer_key` in the `lti1p1` claim names the 1.1 key that the course was using, on menu and
+  picker launches as well as migrated links. Note what it contains after the 1.1 tool is deleted (Decision 2).
 
-**If 1 or 2 fails, revisit Decisions 2 and 3 before continuing.**
+*Needed for Phase 5* (mostly LMS setup, with the same code):
+
+- [ ] **Item 7.** Which courses can use the tool right after setup, and whether courses where it is unavailable keep
+  launching 1.1 (Decision 9).
+- [ ] **Item 8.** What happens to 1.1 links, a course-level 1.3 install, and an availability exception when a course
+  is copied. Also check that a course-level install leaves other courses' 1.1 links alone.
+- [ ] **Item 9.** Turning off or removing the 1.3 tool returns links to 1.1 (see "Backing out").
+
+**Step D: Apply the results**
+
+- [ ] **D1.** Update the decisions above to match the results, and resolve their **[verify]** marks. **If item 1 or 2
+  fails, revisit Decisions 2 and 3 before continuing.**
+- [ ] **D2.** Once items 1-3 pass, clear the Phase 2 migration for merging.
+- [ ] **D3.** Keep the test server and sites for the end-to-end checks in Phases 3 and 4.
 
 ### Phase 2: Schema, keys, and registration
 
@@ -569,7 +622,7 @@ production. Set the migration's date when merging.
    `reload_consumers()` must load only rows with both an `lti11_key` and a non-blank `lti11_secret`;
    `pylti` would otherwise accept launches signed with an empty secret.
 3. Delete `auth_lti` rows in `delete_user_data()`, with a test in `test_privacy.py`.
-4. Automatic key creation and `/lti/jwks.json`.
+4. Automatic key creation, and `/lti/jwks.json`, brought over from the Phase 1 branch and switched to the stored key.
 5. The shared tool configuration and `/lti/config.json`.
 6. Registration form with status, 1.3 fields, the Canvas and Moodle presets, setup values and
    instructions, validation, and the editing/deletion guards.
@@ -591,31 +644,34 @@ from `migrations`, or it won't run again). Once 1.3 accounts exist, reversing lo
 
 ### Phase 3: Launches and accounts
 
-1. Add `pylti1p3next`, with DB-backed registration lookup and cookie-based launch state.
-2. `/lti/login` and `/lti/launch`, with validation, roles, and error messages.
+Continues the Phase 1 branch, on top of Phase 2.
+
+1. Replace the configured registrations with DB-backed lookup, and apply the safe-fetch rules to key fetching.
+2. Replace the results page with the real launch: roles, required claims, clearing the session, and error messages.
 3. The check for launches belonging to another registration, then class lookup, user lookup, and
    account linking.
-4. Partitioned session cookie in iframes.
+4. Remove what is left of Phase 1's temporary code, except the dummy picker (Phase 4).
 
-Test setup: a harness that signs ID tokens with a test RSA key and simulates the login redirect and
+Test setup: Phase 1's harness, which signs ID tokens with a test RSA key and simulates the login redirect and
 launch POST, plus a 1.3 registration in `tests/test_data.sql`. Port the 1.1 tests for roles, class
 creation and renaming, keeping users separate, and launching after a class was closed (which creates a new
 class); keep the 1.1 versions until Phase 6. Put the 1.3 credentials on an existing test registration, as
 `test_consumer_admin.py` depends on the number of rows.
 
-Test: unknown issuer or client ID, bad signature, expired token, missing `exp` or `iat`, state or
-nonce mismatch, missing, expired, or altered launch cookie, resubmission after the cookie is cleared (on
-success and on error), missing claims, institution-only Instructor role, session cookie attributes inside and
-outside iframes, cross-site POSTs, and mixed 1.1/1.3 launches (in either order) reaching the same class and
-account, with and without the `lti1p1` claim. Also test that a launch naming another registration's 1.1
-key is refused and creates no class, user, or role, but is accepted once that registration's 1.1 secret is
-cleared.
+Test (some of these are written in Phase 1): unknown issuer or client ID, bad signature, expired token,
+missing `exp` or `iat`, state or nonce mismatch, missing, expired, or altered launch cookie, resubmission
+after the cookie is cleared (on success and on error), missing claims, institution-only Instructor role,
+session cookie attributes inside and outside iframes, cross-site POSTs, and mixed 1.1/1.3 launches (in
+either order) reaching the same class and account, with and without the `lti1p1` claim. Also test that a
+launch naming another registration's 1.1 key is refused and creates no class, user, or role, but is accepted
+once that registration's 1.1 secret is cleared.
 
 **Done when:** launches work end to end on the trial Canvas and Moodle sites.
 
 ### Phase 4: Deep linking
 
-1. Picker launch, selection submission, and signed reply.
+1. Replace Phase 1's dummy picker with the real one: picker launch, signed record, and selection submission. The
+   signed reply is already written.
 2. Saved-link launches, including links created under 1.1, with today's fallback message for links
    that can't be resolved.
 
