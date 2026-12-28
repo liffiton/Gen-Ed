@@ -52,7 +52,7 @@ SPDX-License-Identifier: AGPL-3.0-only
               timeStyle: colspec.kind === 'time' ? 'short' : undefined,
             };
             const fmt = Intl.DateTimeFormat(undefined /* browser's locale */, options);
-            return (data, td, rowIndex, cellIndex) => fmt.format(new Date(data));
+            return (data, td, rowIndex, cellIndex) => data === null ? renderCell(data) : fmt.format(new Date(data));
           }
           case 'html':
             return (data, td, rowIndex, cellIndex) => {
