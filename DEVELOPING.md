@@ -63,10 +63,12 @@ important ones:
   manage configuration items on a per-class basis. All items from all
   components are stored in the single common `config_items` table (keyed by
   the component-defined `item_type`), not in per-component tables.
+- **lti/:** LTI launches and deep linking. Code specific to one LTI version is in
+  its own module (`v11.py`); the other modules are shared by all versions.
 - **auth.py:** User session management and authorization, including
   login/logout.  Generally, only the admin users are "local," with credentials
   stored in the database.  For most users, authentication is handled via either
-  OpenID Connect (in `oauth.py`) or LTI (`lti.py`).
+  OpenID Connect (in `oauth.py`) or LTI (in `lti/`).
 - **classes.py:** Routes for creating new classes and switching between classes
   (as a student).
 - **access.py:** Access controls for routes. Components and their features

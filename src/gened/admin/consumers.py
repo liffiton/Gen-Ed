@@ -14,7 +14,7 @@ from werkzeug.wrappers.response import Response
 
 from gened.db import get_db
 from gened.llm import get_models
-from gened.lti import reload_consumers
+from gened.lti.v11 import reload_consumers
 
 from .component_registry import register_blueprint
 

@@ -1,8 +1,9 @@
 # LTI 1.3 Migration Plan
 
-Status: **ready to start Phase 0 and the Canvas trial (Phase 1).** Items marked **[verify]** are
-assumptions for the trial to confirm. Trial items 1-3 must pass before the Phase 2 migration is merged;
-Phase 1 says what each other item blocks. Last checked against the code on 2026-12-27 (`4ac6714`).
+Status: **Phase 0 is complete and deployed (2026-12-28). Next: the Canvas and Moodle trials (Phase 1).**
+Items marked **[verify]** are assumptions for the trials to confirm. Trial items 1-3 must pass before the
+Phase 2 migration is merged; Phase 1 says what each other item blocks. Last checked against the code
+on 2026-12-28 (the Phase 0 changes, on top of `cfd3096`).
 
 ---
 
@@ -203,8 +204,9 @@ user back in through the other account. On a 1.3 launch:
 - **Why fall back to `sub`:** the [migration guide](https://www.imsglobal.org/spec/lti/v1p3/migr) (6.1) lets
   an LMS omit `user_id` when it equals `sub`. Moodle uses the same user ID for both and appears never to
   send the claim **[verify]**, so without this every existing Moodle user would get a second account.
-- The 1.1 ID must be built by the same function in both launch paths. It must keep today's handling of a
-  missing email (the text `None`) as distinct from an empty one. Test both.
+- Both launch paths must build the 1.1 ID with `make_ext_id()` (in `v11.py`). It keeps a missing email (the
+  text `None`) distinct from an empty one, so the 1.3 path must pass it the same value that 1.1 would. Test
+  both (the 1.1 tests cover only a missing one).
 - `ext_login_update_or_create()` finds and creates by a single ID, so it needs restructuring. A launch
   with no name or email must not erase the one we have.
 
@@ -263,8 +265,8 @@ use, so no table or cleanup is needed.
 
 - All launches go through `/lti/launch`. It is the only redirect URI registered with the LMS.
 - Saved links keep the current format: `/lti/?dl_table=…&dl_link=…&content_id=…`. In 1.3 this
-  arrives as the signed `target_link_uri` claim. After validation, parse those three values from the
-  claim (not `request.args`) and pass them to `_resolve_deep_link()`. Never redirect to the claim's URL.
+  arrives as the signed `target_link_uri` claim. After validation, parse the query args from the
+  claim (not `request.args`) and pass them to `redirect_into_app()`. Never redirect to the claim's URL.
 - **Why:** links saved under 1.1 already use this format and may be launched through 1.3.
 - Menu and picker launches use plain `/lti/` as their `target_link_uri` (Decision 9).
 - `/lti/` must therefore remain a valid link identifier after the 1.1 launch code is gone. Say so in
@@ -315,7 +317,9 @@ anyway. Dynamic Registration can be added later without changing anything here.
   (`https://sso[.beta|.test].canvaslms.com/api/lti/authorize_redirect` and `…/api/lti/security/jwks`).
 - **Moodle:** an admin adds a tool using our tool, login, launch, and JWKS URLs, and sends us the client ID
   and site URL. A preset builds the issuer and endpoints from the site URL **[verify]**. The instructions
-  must cover sharing the user's name and email, opening in a new window, and showing the tool to teachers.
+  must cover sharing the user's name and email (both off by default), opening in a new window, and showing the
+  tool to teachers. Recommend a site-level tool: teachers can add a 1.3 tool to their own course, but Moodle
+  gives such a tool a new client ID when it restores the course as a new one, and we would refuse its launches.
 
 **Tool configuration.** One function supplies the values, so that `config.json`, the setup instructions, and
 (later) Dynamic Registration can't drift apart: login, launch, and JWKS URLs, placements, new-tab setting,
@@ -409,11 +413,13 @@ Settle the details when building this. The requirements so far:
 - The picker submits the selection (table, share link, and item ID) and its signed record (Decision 4) to
   our server. We check that the record's signature is valid, that it is unexpired and matches the
   session's current user and class, and that the user is an instructor there.
-- We then look up the item in that class, recheck access as `_resolve_deep_link()` does, and build
-  the content item ourselves. We sign the reply and return a page that auto-submits it to the LMS.
+- We then look up the item in that class and recheck access with `resolve_deep_link()`, and build the content
+  item ourselves. It takes the selection under the saved links' argument names (`dl_table`, `dl_link`,
+  `content_id`), raises `DeepLinkError` if the item can't be used, and returns `None` if a value is missing;
+  reject the submission in either case. We sign the reply and return a page that auto-submits it to the LMS.
 - `iss` and `client_id` come from the record's registration, and `deployment_id`, the return URL, and any
   `data` value from the signed record, never from unsigned form fields. Build the reply with the library's
-  `DeepLink` class directly, since there is no saved token to reload.
+  `DeepLink` class (not ours of the same name) directly, since there is no saved token to reload.
 - We sign on submission, not when the picker is shown, because Canvas rejects replies more than 5 minutes old.
 - Only instructors may use the picker, as today. Check the role *stored in our app*, not the LMS's claim.
 
@@ -457,38 +463,50 @@ Settle the details when building this. The requirements so far:
 
 Tests are written within each phase, and the full suite stays green throughout.
 
-### Phase 0: Preparation
+### Phase 0: Preparation (complete; deployed 2026-12-28)
 
-None of this depends on the trial, and it can be deployed right away.
+None of this depends on the trial. It added one column, which the previous code ignores.
 
-1. **Record 1.1 launches:** add a last-launch time to `consumers`, updated on each successful launch and shown
-   in the admin table. Launches are currently logged only at `debug`, which production doesn't keep, so we
-   can't yet tell which connections are in use.
-2. **Separate shared logic from 1.1 code,** with no change in behavior, under the existing tests:
-   - a version-neutral launch dataclass, used by class, user, and role setup;
-   - the picker's list of items (`_lti_select_options()` in `class_config/base.py`) from its 1.1 JSON;
-   - `_resolve_deep_link()`'s lookup and access checks from its URL building (it and the picker already
+1. **Record 1.1 launches.** `consumers.last_launch` is updated on each successful launch and shown in the admin
+   table. Before this, launches were logged only at `debug`, which production doesn't keep, so we couldn't
+   tell which connections were in use. An empty value means no launch *since this was deployed*.
+2. **Separate shared logic from 1.1 code.** Now separate:
+   - a version-neutral launch dataclass, used by class and role setup (each version finds or creates its own user);
+   - the picker's list of items (`get_deep_link_sections()`) from its 1.1 page and JSON;
+   - `resolve_deep_link()`'s lookup and access checks from its URL building (it and the picker already
      share `get_available_config_tables()` and `get_available_share_links()` from `component_registry.py`;
      1.3 should use them too);
-   - a function that builds saved-link URLs without using the 1.1 view's endpoint name.
+   - saved-link URLs (`DeepLink.launch_url`), built without using the 1.1 view's endpoint name.
+
+   Behavior changed in two ways. Launches that don't open specific content now land on the page for the
+   user's role *stored in our app*, not the one the LMS sent. The 1.1 picker's page moved to
+   `/lti/content_select`, and still requires a stored instructor role.
 3. **Arrange the module** as a `gened/lti/` package, so that Phase 6 mostly deletes whole files:
 
    ```
    __init__.py       blueprint
    registrations.py  LTIRegistration, lookups, signing key
-   launch.py         class, user, and role setup; redirect into the app (both versions)
+   launch.py         class, role, and session setup; redirect into the app (both versions)
    deep_links.py     list of items, lookup and access checks, link URLs (both versions)
    v13.py            1.3 login, launch, and picker reply
    setup.py          tool configuration, config.json
-   v11.py            1.1 launch, reload_consumers(), config.xml, 1.1 picker format
+   v11.py            1.1 launch, reload_consumers(), config.xml, 1.1 picker page and format
    transition.py     account linking and the wrong-registration check
    ```
 
-   Update the mention of `lti.py` in `DEVELOPING.md`.
-4. **Check the Moodle docs.** Moodle 4.3+ reportedly no longer allows the manually configured activities they
-   describe.
-
-**Done when:** deployed, and 1.1 launch times are being recorded.
+   Only `__init__.py`, `launch.py`, `deep_links.py`, and `v11.py` exist so far; add the others when they have
+   content.
+4. **Check the Moodle docs.** The docs didn't work on any supported version (4.5+). Both
+   apps' pages are rewritten, with new screenshots, and following them on a local Moodle 5.3 gave working 1.1
+   launches for a teacher, TA, and student.
+   - Since 4.3, activities can't be configured by hand. A teacher adds a course tool (**More > LTI External
+     tools**), then adds activities from it. Teachers may do this by default.
+   - Course tools share neither name nor email by default (the old form shared both), and we reject launches with
+     neither. The docs now say to set both to "Always".
+   - Existing hand-configured activities should keep working (per Moodle's source; not tested), but their tool
+     settings are locked.
+   - **The 1.1 picker doesn't work on Moodle:** it opens, but Moodle rejects our reply because it has no OAuth
+     signature. The docs don't mention the picker. The signed 1.3 reply (Phase 4) should fix this.
 
 ### Phase 1: Canvas and Moodle trials
 
@@ -498,7 +516,9 @@ Build a minimal, throwaway 1.3 launch. Check the basic flow first against the IM
 - **Canvas:** use our own institution's site, with IT's help, in January 2027. It needs a Canvas admin who can
   create developer keys, and a course that already uses our 1.1 tool. IT's time is limited, so do items 1-5
   first. If this isn't possible by mid-February, use a self-hosted Canvas for what it can cover.
-- **Moodle:** use a local Moodle container, which needs no outside help.
+- **Moodle:** use a local Moodle container, which needs no outside help. A Podman pod with
+  `moodlehq/moodle-php-apache:8.4`, `postgres:17`, and Moodle 5.3 worked for Phase 0. It needs `composer install
+  --no-dev`, `max_input_vars=5000`, and `APACHE_DOCUMENT_ROOT` set to Moodle's `public/` folder.
 
 **Must pass before the Phase 2 migration is merged** (from the contents of a few real launches):
 
@@ -641,8 +661,8 @@ Start once no connection has had a 1.1 launch for a full term. Copied courses ma
 has no deadline, so contact any that remain.
 
 - Remove `pylti`, `PYLTI_CONFIG`, `reload_consumers()`, the 1.1 launch code, `config.xml`, account
-  linking, the check for launches belonging to another registration, the 1.1 picker format, and the 1.1
-  tests with their `oauthlib` dependencies.
+  linking, the check for launches belonging to another registration, the 1.1 picker (including its template,
+  `lti_content_select.html`), and the 1.1 tests with their `oauthlib` dependencies.
 - Drop `lti11_secret` (its `CHECK` goes with it), then the `lti11_key` index, then `lti11_key` and
   `lti11_last_launch`. No table rebuild is needed.
 - Delete the `lti` rows from `auth_external`. They contain email addresses and nothing will use them. Then

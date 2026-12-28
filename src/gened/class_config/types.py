@@ -127,6 +127,22 @@ class ConfigTable(msgspec.Struct, Generic[C_co], frozen=True, kw_only=True):
 
         return items
 
+    def get_unavailable_dates(self) -> dict[int, str]:
+        """Get the available date, by item id, of each item in the current user's class that is not yet available.
+
+        These are the items that `get_items(available_only=True)` omits.
+        """
+        db = get_db()
+        auth = get_auth()
+        class_id = auth.cur_class.class_id if auth.cur_class else None
+
+        rows = db.execute(
+            "SELECT id, available FROM config_items WHERE class_id=? AND item_type=? AND available > date('now', '+12 hours')",
+            [class_id, self.name]
+        ).fetchall()
+
+        return {row['id']: str(row['available']) for row in rows}
+
     def get_item_by_name(self, name: str) -> C_co | None:
         """Get a single config item by name for the current user's class.
 

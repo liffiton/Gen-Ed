@@ -48,6 +48,7 @@ from .component_registry import (
 )
 from .components import GenEdComponent
 from .db import get_db
+from .lti.v11 import reload_consumers
 
 _REQUIRED_CONFIG = ("SECRET_KEY", "SYSTEM_API_KEY", "SYSTEM_MODEL_SHORTNAME")
 _OAUTH_PROVIDERS = ("GOOGLE", "MICROSOFT", "GITHUB")
@@ -353,6 +354,6 @@ class GenEdAppBuilder:
                 else:
                     # database has been initialized (no errors reading from those tables)
                     self._check_db()
-                    lti.reload_consumers()
+                    reload_consumers()
 
         return app

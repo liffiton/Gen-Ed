@@ -12,6 +12,7 @@ CREATE TABLE consumers (
     llm_api_key   TEXT,
     model_id      INTEGER NOT NULL,
     created       DATETIME DEFAULT CURRENT_TIMESTAMP,
+    last_launch   DATETIME,  -- time of the last successful LTI launch; NULL if none recorded
     FOREIGN KEY(model_id) REFERENCES models(id)
 );
 CREATE UNIQUE INDEX consumers_idx ON consumers(lti_consumer);

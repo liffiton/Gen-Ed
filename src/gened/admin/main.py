@@ -18,7 +18,7 @@ from gened.app_data import DataSource, Filters
 from gened.component_registry import get_registered_components
 from gened.csv import csv_response
 from gened.db import get_db
-from gened.tables import Action, Col, DataTable, DataTableSpec, NumCol, UserCol
+from gened.tables import Action, Col, DataTable, DataTableSpec, NumCol, TimeCol, UserCol
 
 from .component_registry import register_blueprint
 
@@ -57,7 +57,8 @@ def get_consumers(_: Filters, limit: int=-1, offset: int=0) -> Cursor:
             COUNT(DISTINCT classes.id) AS "#classes",
             COUNT(DISTINCT roles.id) AS "#users",
             SUM(__activity_counts.uses) AS "#uses",
-            SUM(__activity_counts.uses_1wk) AS "1wk"
+            SUM(__activity_counts.uses_1wk) AS "1wk",
+            consumers.last_launch AS "last launch"
         FROM consumers
         LEFT JOIN models ON models.id=consumers.model_id
         LEFT JOIN classes_lti ON classes_lti.lti_consumer_id=consumers.id
@@ -170,7 +171,7 @@ def get_data_sources(filters: Filters) -> dict[str, DataSource]:
     datatables = {}
 
     datatables['consumers'] = DataTableSpec(
-        columns=[NumCol('id'), Col('consumer'), Col('model'), NumCol('#classes'), NumCol('#users'), NumCol('#uses'), NumCol('1wk')],
+        columns=[NumCol('id'), Col('consumer'), Col('model'), NumCol('#classes'), NumCol('#users'), NumCol('#uses'), NumCol('1wk'), TimeCol('last launch')],
         link_col=0,
         link_template=filters.template_string('consumer'),
         actions=[Action("Edit consumer", icon='pencil', url=url_for('admin.admin_consumers.consumer_form'), id_col=0)],

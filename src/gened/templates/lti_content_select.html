@@ -28,7 +28,7 @@ SPDX-License-Identifier: AGPL-3.0-only
           <div class="control">
             {# auto-escaping (not tojson) keeps the JSON string a valid HTML attribute value #}
             <label class="radio">
-              <input type="radio" name="content_select" value="{{ option.value }}" data-ci="{{ option.content_items }}">
+              <input type="radio" name="content_select" value="{{ option.value }}" data-ci="{{ make_content_items(option.deep_link) }}">
               {{ option.label }}
             </label>
           </div>
