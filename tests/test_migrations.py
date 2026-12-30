@@ -23,25 +23,19 @@ from gened.component_registry import register_component
 from gened.components import GenEdComponent
 from gened.db import get_db
 
-TEST_PACKAGE = 'migration_test_component'
-
 
 @pytest.fixture
-def migrations_dir(app: Flask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def migrations_dir(app: Flask, tmp_path: Path) -> Path:
     """The (empty) migrations directory of a temporary component registered in the app."""
-    path = tmp_path / TEST_PACKAGE / 'migrations'
-    path.mkdir(parents=True)
-    (path.parent / '__init__.py').touch()
-    monkeypatch.syspath_prepend(tmp_path)
-    monkeypatch.delitem(sys.modules, TEST_PACKAGE, raising=False)  # may be cached from an earlier test
+    path = tmp_path / 'migrations'
+    path.mkdir()
 
     with app.app_context():
         register_component(GenEdComponent(
-            package=TEST_PACKAGE,
-            name=TEST_PACKAGE,
+            name='migration_test_component',
             display_name='Migration test',
             description='Provides migrations for testing.',
-            migrations_dir='migrations',
+            migrations_dir=path,
         ))
     return path
 

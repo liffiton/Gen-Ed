@@ -22,7 +22,6 @@ from .db_admin import backup_db, drop_views, on_init_db, rebuild_views
 
 @dataclass(frozen=True)
 class Migration:
-    package: str
     filename: str
     contents: str
     applied_on: datetime | None
@@ -116,52 +115,49 @@ def _apply_migrations(migrations: list[Migration], *, verbose: bool = False) -> 
             raise click.Abort  # end here, and ensure exit code is non-zero
 
 
-def _migration_info(package: str, resource: Traversable) -> Migration:
+def _migration_info(resource: Traversable) -> Migration:
     """Get info on a migration, provided as an importlib.resources resource."""
     db = get_db()
-    with resources.as_file(resource) as path, path.open(encoding="utf-8") as f:
-        filename = path.name
-        contents = f.read()
-        applied_on = None
-        skipped = None
-        succeeded = None
+    filename = resource.name
+    contents = resource.read_text(encoding="utf-8")
+    applied_on = None
+    skipped = None
+    succeeded = None
 
-        row = db.execute("SELECT * FROM migrations WHERE filename=?", [filename]).fetchone()
+    row = db.execute("SELECT * FROM migrations WHERE filename=?", [filename]).fetchone()
 
-        if row:
-            applied_on = row['applied_on']
-            skipped = bool(row['skipped'])
-            succeeded = bool(row['succeeded'])
+    if row:
+        applied_on = row['applied_on']
+        skipped = bool(row['skipped'])
+        succeeded = bool(row['succeeded'])
 
-        return Migration(
-            package=package,
-            filename=filename,
-            contents=contents,
-            applied_on=applied_on,
-            skipped=skipped,
-            succeeded=succeeded,
-        )
+    return Migration(
+        filename=filename,
+        contents=contents,
+        applied_on=applied_on,
+        skipped=skipped,
+        succeeded=succeeded,
+    )
 
 
 def _get_migrations() -> list[Migration]:
     # Common migrations in the gened package + app migrations + registered component migrations
     migration_dirs = [
-        ('gened', 'migrations'),
-        (current_app.name, 'migrations'),
+        resources.files('gened').joinpath('migrations'),
+        resources.files(current_app.name).joinpath('migrations'),
     ]
-    # Add component migrations
+    # add component migrations
     migration_dirs.extend(
-        (c.package, c.migrations_dir) for c in get_registered_components() if c.migrations_dir
+        c.migrations_dir for c in get_registered_components() if c.migrations_dir
     )
 
     # Collect info
     migrations: list[Migration] = []
-    for package_name, migrations_dir in migration_dirs:
-        path = resources.files(package_name).joinpath(migrations_dir)
-        if path.is_dir():
+    for migrations_dir in migration_dirs:
+        if migrations_dir.is_dir():
             migrations.extend(
-                _migration_info(package_name, res)
-                for res in path.iterdir()
+                _migration_info(res)
+                for res in migrations_dir.iterdir()
                 if res.name.endswith('.sql') and not res.name.startswith('.')
             )
 

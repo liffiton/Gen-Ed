@@ -36,7 +36,6 @@ def _make_component(
         ),
     )
     return GenEdComponent(
-        package='test',
         name=name,
         display_name='Test',
         description='',

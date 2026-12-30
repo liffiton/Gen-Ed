@@ -2,6 +2,8 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from importlib import resources
+
 from components.learning_contexts import contexts_config_table
 from gened.class_config.types import ConfigShareLink
 from gened.components import GenEdComponent
@@ -9,8 +11,9 @@ from gened.components import GenEdComponent
 from .data import QueriesDeletionHandler, gen_query_charts, queries_data_source
 from .helper import bp
 
+_RESOURCES = resources.files(__name__)
+
 gened_component = GenEdComponent(
-    package=__package__,
     name="code_queries",
     display_name="CS Q&A",
     description="Ask an LLM for help with computer science and programming issues like planning, debugging, and understanding.  The response includes guardrails to avoid providing solution code.",
@@ -30,8 +33,8 @@ gened_component = GenEdComponent(
     ),
     admin_chart=gen_query_charts,
     deletion_handler=QueriesDeletionHandler,
-    schema_file="schema.sql",
-    migrations_dir="migrations",
+    schema_file=_RESOURCES.joinpath("schema.sql"),
+    migrations_dir=_RESOURCES.joinpath("migrations"),
 )
 
 __all__ = [

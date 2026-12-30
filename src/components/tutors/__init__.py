@@ -2,6 +2,8 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from importlib import resources
+
 from components.learning_contexts import contexts_config_table
 from gened.access import RequireComponent
 from gened.class_config.types import ConfigShareLink
@@ -15,8 +17,9 @@ from .data import (
     guided_tutor_config_table,
 )
 
+_RESOURCES = resources.files(__name__)
+
 gened_component = GenEdComponent(
-    package=__package__,
     name="tutors",
     display_name="Tutors",
     description="Chat with an LLM configured to interact as a tutor focused on teaching and learning.",
@@ -27,8 +30,8 @@ gened_component = GenEdComponent(
     admin_chart=gen_chats_chart,
     config_table=guided_tutor_config_table,
     deletion_handler=TutorsDeletionHandler,
-    schema_file="schema.sql",
-    migrations_dir="migrations",
+    schema_file=_RESOURCES.joinpath("schema.sql"),
+    migrations_dir=_RESOURCES.joinpath("migrations"),
     features=(
         ComponentFeature(
             name="inquiry",

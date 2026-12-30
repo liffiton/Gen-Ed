@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 from dataclasses import dataclass
+from importlib.resources.abc import Traversable
 
 from flask import Blueprint
 
@@ -41,10 +42,6 @@ class ComponentFeature:
 
 @dataclass(frozen=True, kw_only=True)
 class GenEdComponent:
-    # name of the package that defined this component (used to locate schema and migration resources)
-    # should be set to __package__ when initializing the component
-    package: str
-
     # name/slug to register this component in the database and in-memory component registry
     # do not change this once in use or database entries will become out of sync
     name: str
@@ -77,10 +74,10 @@ class GenEdComponent:
     admin_chart: app_data.ChartGenerator | None = None
     # register a DeletionHandler to properly delete or anonymize data for this component when deleting a user or class
     deletion_handler: app_data.DeletionHandler | None = None
-    # relative path to an SQL schema file within the component package for any needed tables/indexes/views/etc.
-    schema_file: str | None = None
-    # relative path to a directory within the component package for schema migration scripts
-    migrations_dir: str | None = None
+    # path to an SQL schema file within the component package for any needed tables/indexes/views/etc.
+    schema_file: Traversable | None = None
+    # path to a directory within the component package for schema migration scripts
+    migrations_dir: Traversable | None = None
 
     # availability control checks: all must pass for this component to be
     # available within a class/user context.  Will be automatically applied to

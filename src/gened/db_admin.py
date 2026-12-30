@@ -92,18 +92,14 @@ def init_db() -> None:
 
     # Common schema in the gened package + registered component schemas
     schema_resources = [
-        ('gened', 'schema_common.sql'),
+        resources.files('gened').joinpath('schema_common.sql'),
     ]
     # add component schemas
     schema_resources.extend(
-        (c.package, c.schema_file) for c in get_registered_components() if c.schema_file
+        c.schema_file for c in get_registered_components() if c.schema_file
     )
-    # importlib.resources: https://stackoverflow.com/a/73497763/
-    # requires Python 3.9+
-    for package_name, schema_file in schema_resources:
-        schema_res = resources.files(package_name).joinpath(schema_file)
-        with resources.as_file(schema_res) as file_path, file_path.open(encoding="utf-8") as f:
-            db.executescript(f.read())
+    for schema_file in schema_resources:
+        db.executescript(schema_file.read_text(encoding="utf-8"))
 
     rebuild_views()
 

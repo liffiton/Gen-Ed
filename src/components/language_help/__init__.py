@@ -2,13 +2,16 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from importlib import resources
+
 from gened.components import GenEdComponent
 
 from .data import DeletionHandler, queries_data_source
 from .helper import bp
 
+_RESOURCES = resources.files(__name__)
+
 gened_component = GenEdComponent(
-    package=__package__,
     name="language_help",
     display_name="Writing Check",
     description="Provide some writing in just about any language, and an LLM will point out errors in the use of the language, showing the location and type of each error but not providing a correction.",
@@ -17,8 +20,8 @@ gened_component = GenEdComponent(
     main_endpoint="language_helper.help_form",
     data_source=queries_data_source,
     deletion_handler=DeletionHandler,
-    schema_file="schema.sql",
-    migrations_dir="migrations",
+    schema_file=_RESOURCES.joinpath("schema.sql"),
+    migrations_dir=_RESOURCES.joinpath("migrations"),
 )
 
 __all__ = [
