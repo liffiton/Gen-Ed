@@ -9,7 +9,7 @@ from tests.test_lti import LTIConsumer
 
 # The test client's requests use "Host: localhost"
 
-ALLOWED_HEADERS = [
+ALLOWED_HEADERS: list[dict[str, str]] = [
     {},  # not a modern browser
     {'Sec-Fetch-Site': 'same-origin'},
     {'Sec-Fetch-Site': 'none'},

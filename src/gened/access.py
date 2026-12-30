@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, auto
 from functools import wraps
-from typing import ParamSpec, TypeVar, assert_never
+from typing import ParamSpec, TypeAlias, TypeVar, assert_never
 
 from flask import (
     Blueprint,
@@ -45,7 +45,7 @@ class RequireComponent:
     feature: str | None = None  # (optional) the name of a feature of the component that must also be enabled
 
 # Combined access control type for use when specifying requirements
-AccessControl = Access | RequireExperiment | RequireComponent
+AccessControl: TypeAlias = Access | RequireExperiment | RequireComponent
 
 
 def check_one_access_control(control: AccessControl) -> bool:  # noqa: PLR0911 - lots of return stmts needed here

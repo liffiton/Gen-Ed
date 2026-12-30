@@ -103,11 +103,6 @@ general user- and class-management code provided by Gen-Ed.
   and adds the required components (e.g., `code_queries`, `tutors`) from
   `src/components/` to build the full Flask app.  It also sets configuration
   values specific to the application.
-- **schema.sql:** An optional file for the initial schema of any tables unique
-  to the application. Most schema definitions are now located within their
-  respective components (e.g., `src/components/code_queries/schema.sql`). It is
-  used alongside `schema_common.sql` and component schemas when creating a new
-  database with `flask initdb`.
 - **templates/:** Jinja2 templates -- any that need to be customized
   specifically for the application.  Note that many of these are used by
   routes defined in `src/gened/` -- in those cases, the route's code is

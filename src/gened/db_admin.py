@@ -105,14 +105,6 @@ def init_db() -> None:
         with resources.as_file(schema_res) as file_path, file_path.open(encoding="utf-8") as f:
             db.executescript(f.read())
 
-    # App-specific schema in the app's package (if it exists)
-    try:
-        with current_app.open_resource('schema.sql', mode='r', encoding='utf-8') as f:
-            db.executescript(f.read())
-    except FileNotFoundError:
-        # No app-specific schema file, which is fine
-        pass
-
     rebuild_views()
 
     # Mark all existing migrations as applied (since this is a fresh DB)
