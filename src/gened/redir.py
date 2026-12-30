@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from flask import redirect, request, url_for
 from werkzeug.wrappers.response import Response
@@ -20,13 +20,20 @@ def safe_redirect(target_url: str, default_endpoint: str) -> Response:
     default_endpoint : str
       Flask's name for the endpoint to be used if the URL is unsafe.
     """
-    ref_parse = urlparse(request.host_url)
-    joined_url = urljoin(request.host_url, target_url)
-    test_parse = urlparse(joined_url)
+    ref_parse = urlsplit(request.host_url)
+    try:
+        test_parse = urlsplit(urljoin(request.host_url, target_url))
+    except ValueError:
+        # Malformed URL; e.g., 'http://[bad'
+        return redirect(url_for(default_endpoint))
+
     is_safe = test_parse.scheme in ('http', 'https') and test_parse.netloc == ref_parse.netloc
 
     if target_url and is_safe:
-        return redirect(target_url)
+        # Don't redirect to target_url itself: browsers may parse it differently than urljoin() does.  E.g., they
+        # treat '///other.site' and '/\\other.site' as external URLs.  A path with a single leading slash is always local.
+        local_path = '/' + test_parse.path.lstrip('/\\')
+        return redirect(urlunsplit(('', '', local_path, test_parse.query, test_parse.fragment)))
     else:
         return redirect(url_for(default_endpoint))
 
