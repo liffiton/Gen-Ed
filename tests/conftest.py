@@ -7,7 +7,6 @@ import tempfile
 from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
 
 import openai
 import pytest
@@ -185,27 +184,3 @@ def instructor(client: AppClient) -> AppClient:
         assert auth.cur_class.class_id == 2
 
     return client
-
-
-TEST_OAUTH_USER = {
-    'email': 'test@example.com',
-    'name': 'Test OAuth User',
-    'sub': '12345',  # OpenID Connect ID
-    'id': '54321',   # Github ID
-}
-
-@pytest.fixture
-def mock_oauth_client() -> MagicMock:
-    """Create a mock OAuth client that can be configured per-test"""
-    mock_oauth_client = MagicMock()
-    mock_oauth_client.test_user = TEST_OAUTH_USER
-    mock_oauth_client.authorize_access_token.return_value = {
-        'userinfo': TEST_OAUTH_USER.copy(),  # tests may modify this
-    }
-    return mock_oauth_client
-
-@pytest.fixture
-def mock_oauth_patch(mock_oauth_client: MagicMock) -> Generator[MagicMock]:
-    # Patch OAuth client creation to return our mock
-    with patch('gened.oauth._oauth.create_client', return_value=mock_oauth_client):
-        yield mock_oauth_client

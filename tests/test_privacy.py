@@ -3,15 +3,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import re
-from unittest.mock import MagicMock
 
 import pytest
-from flask import Flask, url_for
+from flask import Flask
 
 from components.code_queries.data import gen_query_charts
 from components.learning_contexts import contexts_config_table
 from components.tutors.data import guided_tutor_config_table
 from gened.app_data import Filters
+from gened.auth import AUTH_SESSION_KEY, LoginData, ext_login_update_or_create
 from gened.data_deletion import delete_class_data, delete_user_data
 from gened.db import get_db
 from tests.conftest import AppClient
@@ -402,26 +402,25 @@ def test_anonymize_user_provider_restrictions(app: Flask, client: AppClient) -> 
         assert user['email'] == init_user['email']
 
 
-def test_anonymize_user_full_process(app: Flask, client: AppClient, mock_oauth_patch: MagicMock) -> None:
+def test_anonymize_user_full_process(app: Flask, client: AppClient) -> None:
     """Test complete user anonymization process"""
-    # Set up mock OAuth login
-    with app.test_request_context():
-        auth_url = url_for('oauth.auth', provider_name='google')
-
-    # Perform OAuth login
-    with client:
-        response = client.get(auth_url)
-        assert response.status_code == 302
-
-    # Get initial state
+    # Create an external user with a value in every personal info column
     with app.app_context():
-        db = get_db()
-        initial_user = db.execute("SELECT * FROM users WHERE full_name=?", [mock_oauth_patch.test_user['name']]).fetchone()
+        initial_user = ext_login_update_or_create('github', LoginData(
+            ext_id='54321', full_name='Test User', email='test@example.com', auth_name='octotest',
+        ))
         user_id = initial_user['id']
-        initial_auth = db.execute("SELECT * FROM auth_external WHERE user_id = ?", [user_id]).fetchone()
+        initial_auth = get_db().execute("SELECT * FROM auth_external WHERE user_id = ?", [user_id]).fetchone()
 
         # Verify initial state
-        assert not initial_auth['is_anon']  # This is the key state we're testing
+        assert initial_user['full_name'] == 'Test User'
+        assert initial_user['email'] == 'test@example.com'
+        assert initial_user['auth_name'] == 'octotest'
+        assert not initial_auth['is_anon']
+
+    # Log in as that user
+    with client.session_transaction() as sess:
+        sess[AUTH_SESSION_KEY] = {'user_id': user_id}
 
     # Perform anonymization
     response = client.post('/profile/anonymize')

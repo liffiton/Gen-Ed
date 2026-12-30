@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from collections.abc import Mapping
 from typing import Any, get_args
 
-from authlib.integrations.flask_client import (  # type: ignore[import-untyped]
+from authlib.integrations.flask_client import (
     OAuth,
     OAuthError,
 )
@@ -35,6 +36,8 @@ from .redir import safe_redirect
 GOOGLE_CONF_URL = "https://accounts.google.com/.well-known/openid-configuration"
 # Microsoft docs: https://learn.microsoft.com/en-us/azure/active-directory/develop/v2-protocols-oidc
 MICROSOFT_CONF_URL = "https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration"
+# The multi-tenant endpoint's issuer is this literal template; ID tokens have the user's tenant ID filled in.
+MICROSOFT_ISSUER = "https://login.microsoftonline.com/{tenantid}/v2.0"
 NEXT_URL_SESSION_KEY = "__gened_next_url"
 ANON_LOGIN_SESSION_KEY = "__gened_anon_login"
 
@@ -67,6 +70,7 @@ def init_app(app: Flask) -> None:
         _oauth.register(
             name='microsoft',
             server_metadata_url=MICROSOFT_CONF_URL,
+            issuer=MICROSOFT_ISSUER,
             client_kwargs={'scope': 'openid email profile'},
         )
 
@@ -80,14 +84,10 @@ def login(provider_name: AuthProviderExt) -> Response:
     if not client:
         abort(404)
 
-    # store next_url in session, as simplest way for it to be accessible in auth() below
-    next_url = request.args.get('next')
-    if next_url:
-        session[NEXT_URL_SESSION_KEY] = next_url
-
-    # store request for anonymous user-creation in session
-    if request.args.get('anon'):
-        session[ANON_LOGIN_SESSION_KEY] = True
+    # Store the next URL and any request for anonymous user-creation in session, as simplest way for them to be
+    # accessible in auth() below.  Always set both, to replace any values left by an earlier, unfinished login.
+    session[NEXT_URL_SESSION_KEY] = request.args.get('next')
+    session[ANON_LOGIN_SESSION_KEY] = bool(request.args.get('anon'))
 
     redirect_uri = url_for('.auth', provider_name=provider_name, _external=True)
     redir = client.authorize_redirect(redirect_uri)
@@ -115,6 +115,12 @@ def _userinfo_to_logindata(user: dict[str, Any], *, anonymize: bool) -> LoginDat
         )
 
 
+def _is_valid_microsoft_issuer(claims: Mapping[str, Any], issuer: str) -> bool:
+    """ Check that an ID token's issuer is Microsoft's, for the tenant given in the token's 'tid' claim. """
+    tenant_id = claims.get('tid')
+    return isinstance(tenant_id, str) and issuer == MICROSOFT_ISSUER.replace('{tenantid}', tenant_id)
+
+
 @bp.route('/auth/<string:provider_name>')
 def auth(provider_name: AuthProviderExt) -> Response:
     if provider_name not in get_args(AuthProviderExt):
@@ -124,26 +130,28 @@ def auth(provider_name: AuthProviderExt) -> Response:
     if not client:
         abort(404)
 
+    # Get the options stored in login().  They are only cleared after a successful login (below).
+    next_url = session.get(NEXT_URL_SESSION_KEY)
+    anonymize = bool(session.get(ANON_LOGIN_SESSION_KEY))
+
     try:
         if provider_name == 'microsoft':
             # Microsoft isn't *quite* OIDC compliant:
             #   https://github.com/MicrosoftDocs/azure-docs/issues/38427
-            # So this is a bit of a hack that disables checking the 'iss' (issuer) claim.
-            # The value in claims_options['iss'] is eventually used as 'option' in
-            #   authlib/jose/rfc7519/claims.py : BaseClaims._validate_claim_value()
-            # and providing an empty dict makes it skip any validation.
-            token = client.authorize_access_token(claims_options={'iss': {}})
+            # So we have to check the 'iss' (issuer) claim ourselves.
+            token = client.authorize_access_token(
+                claims_options={'iss': {'essential': True, 'validate': _is_valid_microsoft_issuer}},
+            )
         else:
             token = client.authorize_access_token()
     except OAuthError as e:
-        current_app.logger.error(f"OAuthError: {e}")
+        # The message can contain text from the request's query string, so use %r to escape any newlines, etc.
+        current_app.logger.error("OAuthError: %r", str(e))
         flash("Authentication error.  It has been logged, and we'll look into it.  For now, you could try to log in with a different service.", "danger")
-        return redirect(url_for("auth.login"))
+        # Keep the login's options so they still apply if the user tries again.
+        return redirect(url_for("auth.login", next=next_url, anon=1 if anonymize else None))
 
     user = token.get('userinfo') or client.userinfo()
-
-    # anonymous login requests get anonymized user info (other than the external ID)
-    anonymize = bool(session.pop(ANON_LOGIN_SESSION_KEY, None))
 
     if not user.get('email') and not anonymize:
         # On Github, email will be null if user does not share email publicly, but we can enumerate
@@ -156,6 +164,7 @@ def auth(provider_name: AuthProviderExt) -> Response:
         user['email'] = next(item['email'] for item in data if item['primary'])
 
     # normalize user info from different providers into a common form
+    # (anonymous login requests get anonymized user info, other than the external ID)
     user_normed = _userinfo_to_logindata(user, anonymize=anonymize)
 
     # Create a new user (with default # of free tokens) or update the existing if matched
@@ -169,8 +178,11 @@ def auth(provider_name: AuthProviderExt) -> Response:
     set_session_auth_user(user_row['id'])
     set_session_auth_class(last_class_id)
 
-    # Redirect to stored next_url (and reset it) if one has been stored *and* it is safe.
+    # The login succeeded, so its options are no longer needed.
+    session.pop(NEXT_URL_SESSION_KEY, None)
+    session.pop(ANON_LOGIN_SESSION_KEY, None)
+
+    # Redirect to the stored next URL if one has been stored *and* it is safe.
     # Otherwise, redirect to the default login endpoint.
-    next_url = session.pop(NEXT_URL_SESSION_KEY, None)
     default_endpoint = current_app.config['DEFAULT_LOGIN_ENDPOINT']
-    return safe_redirect(next_url, default_endpoint)
+    return safe_redirect(next_url or '', default_endpoint)
