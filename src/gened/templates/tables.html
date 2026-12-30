@@ -68,7 +68,7 @@ SPDX-License-Identifier: AGPL-3.0-only
               el.childNodes = data;
               return el;
             }
-          default:
+          default:  // 'text', 'num'
             return (data, td, rowIndex, cellIndex) => renderCell(data)
         }
       }

@@ -4,10 +4,9 @@
 
 import datetime as dt
 from collections import Counter
-from collections.abc import Callable
 from dataclasses import dataclass
 from sqlite3 import Cursor
-from typing import Final
+from typing import Any
 
 import msgspec
 from flask import current_app
@@ -22,7 +21,7 @@ from gened.app_data import (
 from gened.auth import get_auth
 from gened.class_config.types import ConfigTable
 from gened.db import get_db
-from gened.tables import Col, DataTableSpec, NumCol, TimeCol, UserCol
+from gened.tables import Col, DataTableSpec, HtmlCol, NumCol, TimeCol, UserCol
 
 from .data_types import (
     GuidedAnalysis,
@@ -166,9 +165,10 @@ def fmt_analysis(value: str) -> Markup:
 
 
 @dataclass(frozen=True, kw_only=True)
-class AnalysisCol(Col):
-    kind: Final = 'html'
-    prerender: Final[Callable[[str], str]] = fmt_analysis
+class AnalysisCol(HtmlCol):
+    def render(self, val: Any) -> Markup:
+        return fmt_analysis(val)
+
 
 chats_data_source = DataSource(
     table_name='chats',
