@@ -29,6 +29,10 @@ COPY --chmod=0755 container_entrypoint.sh /usr/local/bin
 # Ideally will run image read-only anyway, and will never re-run app in the same container.
 ENV PYTHONDONTWRITEBYTECODE=1
 
+# Limit glibc's malloc to 2 arenas (default: 8 per CPU core).  With many threads,
+# separate arenas can each hold on to a lot of freed memory after large requests.
+ENV MALLOC_ARENA_MAX=2
+
 EXPOSE 8080
 
 ENTRYPOINT ["dumb-init", "--", "sh", "/usr/local/bin/container_entrypoint.sh"]
