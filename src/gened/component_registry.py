@@ -40,7 +40,8 @@ def get_component_registry() -> dict[str, GenEdComponent]:
 
     # Create an empty registry if not present yet
     if key not in current_app.extensions:
-        current_app.extensions[key] = dict()
+        new_registry: dict[str, GenEdComponent] = dict()
+        current_app.extensions[key] = new_registry
 
     components = current_app.extensions[key]
     assert is_component_registry(components)

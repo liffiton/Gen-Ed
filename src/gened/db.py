@@ -5,6 +5,7 @@
 import sqlite3
 import time
 from datetime import date, datetime
+from typing import Any
 
 from flask import current_app, g
 from flask.app import Flask
@@ -39,7 +40,7 @@ sqlite3.register_converter("datetime", convert_datetime)
 
 class TimingConnection(sqlite3.Connection):
     """A Connection subclass that logs query execution times when in debug mode."""
-    def execute(self, sql: str, *args, **kwargs) -> sqlite3.Cursor:  # type: ignore[no-untyped-def]
+    def execute(self, sql: str, *args: Any, **kwargs: Any) -> sqlite3.Cursor:
         start = time.perf_counter()
         try:
             result = super().execute(sql, *args, **kwargs)
@@ -48,7 +49,7 @@ class TimingConnection(sqlite3.Connection):
             current_app.logger.debug("Query took %.3fs: %s", elapsed, sql)
         return result
 
-    def executescript(self, *args, **kwargs) -> sqlite3.Cursor:  # type: ignore[no-untyped-def]
+    def executescript(self, *args: Any, **kwargs: Any) -> sqlite3.Cursor:
         start = time.perf_counter()
         try:
             result = super().executescript(*args, **kwargs)

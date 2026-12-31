@@ -3,6 +3,7 @@ from http import HTTPStatus
 from typing import Any, TypeAlias
 
 import openai
+import openai.types.chat
 from flask import current_app
 
 from .auth import get_auth

@@ -12,6 +12,7 @@ from gened.llm import ChatMessage
 
 ChatMode: TypeAlias = Literal["inquiry", "guided"]
 ObjectiveStatus: TypeAlias = Literal["not started", "moved on", "in progress", "completed"]
+ChatPrompts: TypeAlias = Literal["setup", "chat"]
 
 
 class ObjectivesResponse(msgspec.Struct):
@@ -27,7 +28,7 @@ class QuestionsResponse(msgspec.Struct):
 class ContextDocument(msgspec.Struct, kw_only=True):
     filename: str
     text: str
-    use_in: set[Literal["setup", "chat"]] = set()
+    use_in: set[ChatPrompts] = set()
 
 
 class LearningObjective(msgspec.Struct):
@@ -68,13 +69,14 @@ class TutorConfig(ConfigItem):
                 continue
 
             # Parse use_in - it comes as comma-separated string from form
+            use_in_set: set[ChatPrompts]
             if use_in_str:
-                use_in_list = [u.strip() for u in use_in_str.split(',') if u.strip()]
+                use_in_set = {u.strip() for u in use_in_str.split(',') if u.strip()}
             else:
-                use_in_list = ['setup']  # default
+                use_in_set = {'setup'}  # default
             # Validate correct literals - we control the input values via the form
-            assert all(u in ('setup', 'chat') for u in use_in_list), f"Invalid use_in values: {use_in_list}"
-            documents.append(ContextDocument(filename=fn, text=txt, use_in=set(use_in_list)))
+            assert all(u in ('setup', 'chat') for u in use_in_set), f"Invalid use_in values: {use_in_set}"
+            documents.append(ContextDocument(filename=fn, text=txt, use_in=use_in_set))
 
         config.documents = documents
 

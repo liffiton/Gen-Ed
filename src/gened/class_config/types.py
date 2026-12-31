@@ -122,7 +122,7 @@ class ConfigTable(msgspec.Struct, Generic[C_co], frozen=True, kw_only=True):
         for row in rows:
             try:
                 items.append(self.config_item_class.from_row(row))
-            except (msgspec.DecodeError, msgspec.ValidationError) as e:
+            except msgspec.DecodeError as e:
                 current_app.logger.error(f"Failed to load config item {row['id']} ({self.name}). Error: {e}")
 
         return items

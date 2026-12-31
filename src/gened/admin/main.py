@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 from sqlite3 import Cursor
+from typing import Any
 
 from flask import (
     Blueprint,
@@ -253,15 +254,17 @@ def main() -> str:
     all_data_sources = get_data_sources(filters)
     tables = []
 
+    url_args: dict[str, Any] = request.args.to_dict()
+
     for name, source in all_data_sources.items():
         table_spec = source.table_spec
         data = source.get_data(filters, limit=init_rows).fetchall()
-        csv_link = url_for('.get_data', name=name, kind='csv', **request.args)  # type: ignore[arg-type]
+        csv_link = url_for('.get_data', name=name, kind='csv', **url_args)
         ajax_url = None
         if len(data) == init_rows:
             # we reached the limit, so there may be (is probably) more to fetch
             # but we can skip providing an ajax URL if we have less than the limit, because that must be all the data
-            ajax_url = url_for('.get_data', name=name, kind='json', offset=init_rows, limit=limit-init_rows, **request.args)  # type: ignore[arg-type]
+            ajax_url = url_for('.get_data', name=name, kind='json', offset=init_rows, limit=limit-init_rows, **url_args)
 
         table = DataTable(display_name=source.display_name, spec=table_spec, data=data, csv_link=csv_link, ajax_url=ajax_url)
         tables.append(table)

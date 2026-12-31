@@ -33,7 +33,7 @@ from .auth import get_auth, set_session_auth_class, set_session_auth_user
 from .class_config.access_links import AccessLink, v2_check_hash, v2_generate_new_key
 from .component_registry import get_navbar_components
 from .db import get_db
-from .llm import LLM, ErrorResponse, with_llm
+from .llm import ErrorResponse, LLMConfigError, get_llm
 from .models import get_default_model_id
 from .redir import safe_redirect_next
 
@@ -47,11 +47,13 @@ def class_home() -> Response | str | ErrorResponse:
         # Archived class: no LLM access and no usable tools, but the page should still load.
         return render_template("class_home.html", llm=None, components=[])
 
-    return _class_home_with_tools()  # type: ignore [call-arg]  # llm is provided by @with_llm
+    try:
+        # get information on the selected LLM, tokens remaining
+        llm = get_llm(use_system_key=False, spend_token=False)
+    except LLMConfigError as e:
+        flash(e.user_message, "warning")
+        return render_template("error.html"), 400
 
-
-@with_llm(spend_token=False)  # get information on the selected LLM, tokens remaining
-def _class_home_with_tools(llm: LLM) -> Response | str:
     components = get_navbar_components()
 
     if len(components) == 1 and (endpoint := components[0].main_endpoint) is not None:

@@ -138,7 +138,7 @@ def config_form() -> str:
     """, [class_id]).fetchone()
 
     link = None
-    nologin_links = []
+    nologin_links: list[str] = []
 
     if class_row['link_key'] is not None:
         link = AccessLink.from_row(class_row)

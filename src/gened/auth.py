@@ -243,8 +243,10 @@ def _get_auth_from_session() -> AuthData:
 
 
 def get_auth() -> AuthData:
-    if 'auth' not in g or not isinstance(g.auth, AuthData):
+    if 'auth' not in g:
         g.auth = _get_auth_from_session()
+
+    assert isinstance(g.auth, AuthData)
 
     return g.auth
 

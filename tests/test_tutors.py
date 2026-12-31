@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 
 import msgspec
 import openai
+import openai.resources.chat
 import pytest
 from flask import Flask
 from openai.types import CompletionUsage
@@ -374,7 +375,7 @@ def test_post_message_llm_failure(
 @pytest.fixture
 def guided_chat_id(app: Flask) -> int:
     """ A guided chat, with an existing analysis, that the `instructor` client can post to. """
-    chat = {'topic': 'guided_topic', 'mode': 'guided', 'messages': [], 'analysis': {'summary': 'old_summary', 'progress': []}}
+    chat: dict[str, Any] = {'topic': 'guided_topic', 'mode': 'guided', 'messages': [], 'analysis': {'summary': 'old_summary', 'progress': []}}
     with app.app_context():
         db = get_db()
         cur = db.execute("INSERT INTO chats (chat_json, user_id, role_id) VALUES (?, 11, 4)", [json.dumps(chat)])

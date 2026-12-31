@@ -7,7 +7,7 @@ from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
 from functools import wraps
 from sqlite3 import Row
-from typing import Any, ParamSpec, TypeAlias, TypeVar
+from typing import Any, Concatenate, ParamSpec, TypeAlias, TypeVar
 
 from flask import current_app, flash, render_template
 
@@ -104,16 +104,17 @@ class LLM:
 
 
 class LLMConfigError(Exception):
-    pass
+    """Base class for errors when no LLM is available to the current user."""
+    user_message: str  # an explanation to show to the user; set in each subclass
 
 class ClassDisabledError(LLMConfigError):
-    pass
+    user_message = "Error: The current class is archived or disabled."
 
 class NoKeyFoundError(LLMConfigError):
-    pass
+    user_message = "Error: No API key set.  An API key must be set by the instructor before this page can be used."
 
 class NoTokensError(LLMConfigError):
-    pass
+    user_message = "You have used all of your free queries.  If you are using this application in a class, please connect using the link from your class for continued access.  Otherwise, you can create a class and add an API key or contact us if you want to continue using this application."
 
 class DBMissingModelError(Exception):
     def __init__(self, model_name: str):
@@ -200,10 +201,11 @@ R = TypeVar('R')
 ErrorResponse = tuple[str | dict[str, str], int]  # error will be a rendered template or JSON with an error status code
 
 
-def with_llm(*, spend_token: bool, is_api: bool = False, use_system_key: bool = False) -> Callable[[Callable[P, R]], Callable[P, R | ErrorResponse]]:
+def with_llm(*, spend_token: bool, is_api: bool = False, use_system_key: bool = False) -> Callable[[Callable[Concatenate[LLM, P], R]], Callable[P, R | ErrorResponse]]:
     '''Decorate a view function that requires an LLM and API key.
 
-    Assigns an 'llm' named argument.
+    Provides the LLM as the first positional argument of the wrapped function.
+    Callers of the decorated function do not pass it.
 
     Checks that the current user has access to an LLM and API key (configured
     in an LTI consumer or user-created class), then passes the appropriate
@@ -218,27 +220,18 @@ def with_llm(*, spend_token: bool, is_api: bool = False, use_system_key: bool = 
       use_system_key: If True, all users can access this, and they use the
                       system API key and model.
     '''
-    def decorator(f: Callable[P, R]) -> Callable[P, R | ErrorResponse]:
-        def handle_error(msg: str) -> ErrorResponse:
-            if is_api:
-                return {"error": msg}, 400
-            else:
-                flash(msg, "warning")
-                return render_template("error.html"), 400
-
+    def decorator(f: Callable[Concatenate[LLM, P], R]) -> Callable[P, R | ErrorResponse]:
         @wraps(f)
         def decorated_function(*args: P.args, **kwargs: P.kwargs) -> R | ErrorResponse:
             try:
                 llm = get_llm(use_system_key=use_system_key, spend_token=spend_token)
-            except ClassDisabledError:
-                return handle_error("Error: The current class is archived or disabled.")
-            except NoKeyFoundError:
-                return handle_error("Error: No API key set.  An API key must be set by the instructor before this page can be used.")
-            except NoTokensError:
-                return handle_error("You have used all of your free queries.  If you are using this application in a class, please connect using the link from your class for continued access.  Otherwise, you can create a class and add an API key or contact us if you want to continue using this application.")
+            except LLMConfigError as e:
+                if is_api:
+                    return {"error": e.user_message}, 400
+                flash(e.user_message, "warning")
+                return render_template("error.html"), 400
 
-            kwargs['llm'] = llm
-            return f(*args, **kwargs)
+            return f(llm, *args, **kwargs)
         return decorated_function
     return decorator
 

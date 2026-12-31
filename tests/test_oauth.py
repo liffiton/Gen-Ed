@@ -8,6 +8,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 import requests
+import requests.adapters
 from flask import Flask, url_for
 from joserfc import jwt
 from joserfc.jwk import RSAKey

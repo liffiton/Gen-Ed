@@ -68,12 +68,12 @@ class GenEdSessionInterface(SecureCookieSessionInterface):
     """ A custom session interface that dynamically sets the SameSite
     attribute.  This is required to allow LTI launches in iframes
     (SameSite=None) while maintaining standard protections for other requests
-    (SameSite=Lax if not configured in app config).
+    (SameSite=Lax as configured in app config).
     """
     def get_cookie_samesite(self, app: Flask) -> str | None:
         if request.headers.get("Sec-Fetch-Dest") == "iframe":
             return "None"
-        return app.config.get("SESSION_COOKIE_SAMESITE", "Lax")  # type: ignore[no-any-return]
+        return super().get_cookie_samesite(app)
 
 
 class GenEdAppBuilder:
@@ -187,7 +187,7 @@ class GenEdAppBuilder:
         app = self._app
 
         # base config for all applications
-        base_config = dict(
+        base_config: dict[str, Any] = dict(
             # Some simple/weak XSS/CSRF protection (see csrf.py for the primary CSRF protection)
             SESSION_COOKIE_SECURE=True,
             SESSION_COOKIE_HTTPONLY=True,

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import openai
+import openai.resources.chat
 import pytest
 from dotenv import find_dotenv, load_dotenv
 from flask import Flask
