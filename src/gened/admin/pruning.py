@@ -4,7 +4,6 @@
 
 import time
 from sqlite3 import Row
-from typing import cast
 
 from flask import (
     Blueprint,
@@ -27,25 +26,21 @@ from gened.tables import BoolCol, Col, DataTable, DataTableSpec, NumCol, UserCol
 from .component_registry import register_blueprint, register_navbar_item
 
 PRUNING_COUNT_TTL = 3600  # 1 hour
+_CACHE_KEY = "gen_ed_pruning_count"  # in current_app.extensions; stores (count, timestamp)
 
 
 def _invalidate_cached_pruning_count() -> None:
-    if hasattr(current_app, "pruning_count"):
-        delattr(current_app, "pruning_count")
+    current_app.extensions.pop(_CACHE_KEY, None)
 
 
 def get_pruning_count() -> int:
-    now = time.time()
-    cached_count = getattr(current_app, "pruning_count", None)
-    cached_timestamp = getattr(current_app, "pruning_timestamp", 0)
+    cached: tuple[int, float] | None = current_app.extensions.get(_CACHE_KEY)
+    if cached is not None:
+        count, timestamp = cached
+        if time.time() - timestamp < PRUNING_COUNT_TTL:
+            return count
 
-    if cached_count is not None and now - cached_timestamp < PRUNING_COUNT_TTL:
-        return cast("int", cached_count)
-
-    _candidates, num_candidates = get_candidates()
-
-    current_app.pruning_count = num_candidates  # type: ignore[attr-defined]
-    current_app.pruning_timestamp = now         # type: ignore[attr-defined]
+    _candidates, num_candidates = get_candidates()  # also updates the cache
     return num_candidates
 
 
@@ -74,8 +69,7 @@ def get_candidates() -> tuple[list[Row], int]:
     num_candidates = sum(not row["whitelist?"] for row in g.pruning_candidates)
 
     # Update cache since we have a fresh count
-    current_app.pruning_count = num_candidates  # type: ignore[attr-defined]
-    current_app.pruning_timestamp = time.time()  # type: ignore[attr-defined]
+    current_app.extensions[_CACHE_KEY] = (num_candidates, time.time())
 
     return g.pruning_candidates, num_candidates
 
