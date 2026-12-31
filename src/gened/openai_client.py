@@ -1,7 +1,10 @@
+import ssl
+import threading
 from collections.abc import AsyncGenerator
 from http import HTTPStatus
 from typing import Any, TypeAlias
 
+import httpx2  # installed by openai
 import openai
 import openai.types.chat
 from flask import current_app
@@ -18,6 +21,27 @@ class LLMResponseError(Exception):
     """ The LLM failed to produce a usable response.  Its message is suitable for showing to users. """
 
 
+_thread_local = threading.local()
+
+
+def _get_ssl_context() -> ssl.SSLContext:
+    """ Return an SSL context shared by all clients in the current thread.
+
+    By default, every client loads the system's CA certificates into its own
+    context.  Those use a lot of memory that isn't visible to Python's garbage
+    collector, so they accumulate when a new client is created for each request.
+
+    The context must not be shared between threads.  httpcore2 modifies it (by
+    calling `set_alpn_protocols()`) before every TLS handshake, which can corrupt
+    a handshake that another thread is starting with the same context.
+    """
+    context: ssl.SSLContext | None = getattr(_thread_local, "ssl_context", None)
+    if context is None:
+        context = httpx2.create_ssl_context()
+        _thread_local.ssl_context = context
+    return context
+
+
 class OpenAIClient:
     """Client for interacting with OpenAI or compatible API endpoints."""
 
@@ -29,10 +53,11 @@ class OpenAIClient:
             api_key: The API key for authentication
             base_url: Optional base URL for non-OpenAI providers
         """
-        if base_url:
-            self._client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
-        else:
-            self._client = openai.AsyncOpenAI(api_key=api_key)
+        self._client = openai.AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url or None,  # None == the default OpenAI endpoint
+            http_client=openai.DefaultAsyncHttpxClient(verify=_get_ssl_context()),
+        )
         self._model = model
 
     def _translate_openai_error(self, e: openai.APIError) -> tuple[str, str]:  # noqa: PLR0912, C901 (it's just going to be branchy)
